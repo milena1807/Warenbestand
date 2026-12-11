@@ -71,18 +71,19 @@ Der Dienst startet ab jetzt bei jedem Hochfahren des Servers von selbst, auch oh
 
 ## Schritt 5: Einmalig aufräumen
 
-1. **Wareneingang**: Die ausgelesenen Lieferantenrechnungen prüfen. Bei jeder neuen Position einmal den eigenen Artikel und den Faktor (z. B. Karton mit 12 Flaschen = 12) wählen. Das Programm merkt sich das, beim nächsten Mal geht es automatisch.
+1. **Artikel**: Da du in Lexware keine Artikel anlegst, macht das Programm aus den Positionsbezeichnungen deiner Rechnungen eigene Artikel. Unter **Artikel** stehen alle neuen Bezeichnungen mit einem Vorschlag: neuer Artikel, vorhandener Artikel (andere Schreibweise) oder „kein Lagerartikel“ (Versand, Rabatt …). Liste kurz durchsehen, dann **Alle Vorschläge übernehmen**. Danach kannst du Artikel umbenennen und doppelte zusammenführen. Kommt später eine neue Bezeichnung vor, erscheint sie wieder dort und in Discord.
+2. **Wareneingang**: Die ausgelesenen Lieferantenrechnungen prüfen. Bei jeder neuen Position einmal den eigenen Artikel und den Faktor (z. B. Karton mit 12 Flaschen = 12) wählen. Das Programm merkt sich das, beim nächsten Mal geht es automatisch.
    Belege ohne Ware (Miete, Telefon …) sortiert die KI selbst aus. Sie stehen unten unter „Eingangsbelege ohne Ware“.
-2. **Bestand**: Mit „nur negative“ filtern. Ein negativer Bestand heißt meist, dass die Ware schon 2025 da war. Diese Artikel einmal zählen: Zeile anklicken, gezählte Menge eintragen, **Bestand übernehmen**.
-3. **Mindestbestand** in der Spalte eintragen. Fällt ein Artikel darunter, kommt eine Discord-Meldung.
-4. Wenn die Zuordnungen nach ein paar Wochen stabil sind: im Wareneingang **„Rechnungen automatisch buchen …“** einschalten. Dann bucht das Programm Rechnungen mit nur bekannten Positionen selbst und meldet das in Discord.
+3. **Bestand**: Mit „nur negative“ filtern. Ein negativer Bestand heißt meist, dass die Ware schon 2025 da war. Diese Artikel einmal zählen: Zeile anklicken, gezählte Menge eintragen, **Bestand übernehmen**.
+4. **Mindestbestand** in der Spalte eintragen. Fällt ein Artikel darunter, kommt eine Discord-Meldung.
+5. Wenn die Zuordnungen nach ein paar Wochen stabil sind: im Wareneingang **„Rechnungen automatisch buchen …“** einschalten. Dann bucht das Programm Rechnungen mit nur bekannten Positionen selbst und meldet das in Discord.
 
 ---
 
 ## Im Alltag
 
 - Lieferantenrechnungen lädst du wie gewohnt in Lexware hoch. Morgens um 06:00 holt das Programm sie und meldet in Discord „Neuer Wareneingang zu prüfen“.
-- Ausgangsrechnungen senken den Bestand automatisch. Entwürfe und stornierte Rechnungen zählen nicht.
+- Ausgangsrechnungen senken den Bestand automatisch, sobald ihre Bezeichnungen einem Artikel zugeordnet sind. Entwürfe und stornierte Rechnungen zählen nicht.
 - Kunden-Gutschriften zählen als Rückware. Ist es nur eine Preiskorrektur, stellst du das unter **Warenausgang** bei der Gutschrift um.
 - Lieferanten-Gutschriften sind zuerst „nur Preiskorrektur“. Bei einer Rücksendung stellst du in der Prüfung „Rücksendung an Lieferant“ ein.
 - Eine falsche Buchung kannst du unter „Gebuchte Wareneingänge“ stornieren. Der Beleg kommt dann zurück in den Eingangskorb.

@@ -1,6 +1,6 @@
 // Abruf aus Lexware: Artikel, Ausgangsrechnungen/Gutschriften (Abgang) und
 // Eingangsbelege (PDF -> KI-Auslesung -> Eingangskorb oder automatisch buchen).
-import { prepareReview, allKnown, book, stock, today } from './bestand.js';
+import { prepareReview, allKnown, book, stock, today, refreshArticles, openNames } from './bestand.js';
 import { discord } from './discord.js';
 
 const day = (s) => String(s || '').slice(0, 10);
@@ -12,8 +12,8 @@ export async function syncAll({ store, cfg, lex, ki, progress = () => {} }) {
 
   progress('Artikel werden geladen …');
   const arts = await lex.articles();
-  data.articles = arts.map((a) => ({ id: a.id, articleNumber: a.articleNumber || '', title: a.title || '', unitName: a.unitName || '', gtin: a.gtin || '' }));
-  data.articles.sort((a, b) => a.articleNumber.localeCompare(b.articleNumber, 'de', { numeric: true }));
+  data.lexArticles = arts.map((a) => ({ id: a.id, articleNumber: a.articleNumber || '', title: a.title || '', unitName: a.unitName || '', gtin: a.gtin || '' }));
+  refreshArticles(data);
   sum.articles = data.articles.length;
   store.save();
 
@@ -90,6 +90,7 @@ export async function syncAll({ store, cfg, lex, ki, progress = () => {} }) {
     store.save();
   }
 
+  sum.openNames = openNames(data, cfg.startDatum).length;
   data.lastFetch = { at: new Date().toISOString(), ok: sum.errors.length === 0, summary: summaryText(sum), lexwareRequests: lex.requests };
   store.save();
   log(`Abruf fertig: ${data.lastFetch.summary}`);
@@ -118,6 +119,7 @@ function summaryText(sum) {
   if (sum.autoBooked.length) parts.push(`${sum.autoBooked.length} automatisch gebucht`);
   if (sum.review.length) parts.push(`${sum.review.length} zu prüfen`);
   if (sum.noGoods) parts.push(`${sum.noGoods} ohne Ware`);
+  if (sum.openNames) parts.push(`${sum.openNames} neue Bezeichnungen zuzuordnen`);
   if (sum.errors.length) parts.push(`${sum.errors.length} Fehler`);
   return parts.join(', ');
 }
@@ -131,6 +133,11 @@ export async function notify({ store, cfg, sum }) {
   }
   if (sum?.autoBooked?.length) {
     await discord(url, `✅ **Automatisch gebucht**\n` + sum.autoBooked.map(({ receipt: r }) => `• ${r.supplier} ${r.ref}: ${r.lines.length} Position${r.lines.length === 1 ? '' : 'en'}`).join('\n'), log);
+  }
+  const prevOpen = data.settings.lastOpenNames || 0;
+  data.settings.lastOpenNames = sum?.openNames || 0;
+  if (sum?.openNames > prevOpen) {
+    await discord(url, `🏷️ **${sum.openNames} neue Artikelbezeichnung${sum.openNames === 1 ? '' : 'en'} aus Rechnungen** – bitte unter „Artikel“ zuordnen.`, log);
   }
   if (sum?.errors?.length) {
     await discord(url, `⚠️ **Probleme beim Abruf**\n` + sum.errors.slice(0, 10).map((e) => `• ${e}`).join('\n'), log);

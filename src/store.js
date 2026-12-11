@@ -6,7 +6,10 @@ import path from 'node:path';
 
 export const EMPTY = () => ({
   version: 1,
-  articles: [],
+  articles: [], // zusammengeführt: lexArticles + ownArticles
+  lexArticles: [],
+  ownArticles: [],
+  saleMaps: {}, // Rechnungsbezeichnung -> eigener Artikel
   sales: {}, // Ausgangsrechnungen und Gutschriften aus Lexware, nach ID
   purchases: {}, // Eingangsbelege aus Lexware, nach ID, mit KI-Auslesung
   receipts: [], // gebuchte Wareneingänge, Rücksendungen, Preiskorrekturen
@@ -31,7 +34,12 @@ export class Store {
     if (!fs.existsSync(this.file)) return EMPTY();
     const d = JSON.parse(fs.readFileSync(this.file, 'utf8'));
     const base = EMPTY();
-    return { ...base, ...d, settings: { ...base.settings, ...(d.settings || {}) } };
+    const out = { ...base, ...d, settings: { ...base.settings, ...(d.settings || {}) } };
+    if (!d.lexArticles && Array.isArray(d.articles)) out.lexArticles = d.articles.filter((a) => a.source !== 'eigen');
+    const own = (out.ownArticles || []).map((a) => ({ ...a, source: 'eigen' }));
+    const lex = (out.lexArticles || []).map((a) => ({ ...a, source: 'lexware' }));
+    out.articles = [...lex, ...own].sort((a, b) => a.title.localeCompare(b.title, 'de', { numeric: true }));
+    return out;
   }
 
   save() {

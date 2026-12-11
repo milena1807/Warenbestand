@@ -66,13 +66,24 @@ details summary{cursor:pointer;font-weight:600;margin:14px 0 8px}
   <div id="banners"></div>
   <div class="kpis" id="kpis"></div>
   <nav id="nav">
-    <a href="#bestand">Bestand</a><a href="#eingang">Wareneingang</a><a href="#ausgang">Warenausgang</a><a href="#zuordnung">Zuordnungen</a><a href="#status">Abruf &amp; Einstellungen</a>
+    <a href="#bestand">Bestand</a><a href="#artikel">Artikel</a><a href="#eingang">Wareneingang</a><a href="#ausgang">Warenausgang</a><a href="#zuordnung">Zuordnungen</a><a href="#status">Abruf &amp; Einstellungen</a>
   </nav>
 
   <section class="view" id="v-bestand">
     <div class="bar"><input id="q" type="search" placeholder="Artikel suchen" aria-label="Artikel suchen"><label><input type="checkbox" id="onlyLow"> nur unter Mindestbestand</label><label><input type="checkbox" id="onlyNeg"> nur negative</label></div>
     <div class="scroll"><table class="stack" id="stock"></table></div>
     <p class="note">Zeile anklicken für alle Bewegungen und zum Eintragen einer Zählung. Mindestbestand direkt in der Spalte ändern. Negative Bestände bedeuten meist Ware aus 2025: einmal nachzählen und als Zählung eintragen.</p>
+  </section>
+
+  <section class="view" id="v-artikel">
+    <h2>Neue Bezeichnungen aus Rechnungen</h2>
+    <p class="sub">Deine Rechnungspositionen haben keinen Lexware-Artikel. Das Programm legt deshalb eigene Artikel aus den Bezeichnungen an. Jede neue Bezeichnung ordnest du einmal zu: als neuen Artikel, zu einem vorhandenen Artikel (z. B. andere Schreibweise) oder „kein Lagerartikel“ (Versand, Rabatt …). Danach zählt jede Rechnung mit dieser Bezeichnung automatisch.</p>
+    <div id="names"></div>
+    <h2 style="margin-top:28px">Artikel</h2>
+    <p class="sub">Bezeichnung und Einheit kannst du direkt ändern. Sind zwei Artikel in Wahrheit derselbe, führst du sie zusammen: Alle Rechnungen, Wareneingänge und Zählungen gehen dann auf den gewählten Artikel über.</p>
+    <div class="bar"><input id="newArt" placeholder="Neuer Artikel, z. B. Olivenöl 500 ml" aria-label="Neuer Artikel" style="flex:1;min-width:240px"><input id="newArtU" placeholder="Einheit" value="Stück" aria-label="Einheit" style="width:8em"><button id="newArtB">Artikel anlegen</button></div>
+    <div class="scroll"><table class="stack" id="arts"></table></div>
+    <details><summary>Zugeordnete Bezeichnungen (<span id="smc">0</span>)</summary><div class="scroll"><table class="stack" id="smaps"></table></div></details>
   </section>
 
   <section class="view" id="v-eingang">
@@ -146,7 +157,7 @@ function renderBanners(){const c=S.config,b=[];
 }
 
 function renderKpis(){const st=S.articles,low=st.filter(a=>a.low).length,neg=st.filter(a=>a.qty<0).length,todo=S.purchases.filter(p=>p.status==='neu'||p.status==='fehler').length;
- $('kpis').innerHTML=`<div class="kpi"><b>${st.length}</b><span>Lagerartikel</span></div><div class="kpi${low?' w':''}"><b>${low}</b><span>unter Mindestbestand</span></div><div class="kpi${neg?' w':''}"><b>${neg}</b><span>negativ, nachzählen</span></div><div class="kpi${todo?' w':''}"><b>${todo}</b><span>Wareneingänge zu prüfen</span></div>`;}
+ $('kpis').innerHTML=`<div class="kpi"><b>${st.length}</b><span>Lagerartikel</span></div><div class="kpi${low?' w':''}"><b>${low}</b><span>unter Mindestbestand</span></div><div class="kpi${neg?' w':''}"><b>${neg}</b><span>negativ, nachzählen</span></div><div class="kpi${todo+S.openNames.length?' w':''}"><b>${todo+S.openNames.length}</b><span>zu erledigen${todo||S.openNames.length?`: ${S.openNames.length} Bezeichnungen, ${todo} Wareneingänge`:''}</span></div>`;}
 
 function renderStock(){
  const q=nz($('q').value),only=$('onlyLow').checked,neg=$('onlyNeg').checked;
@@ -157,7 +168,7 @@ function renderStock(){
   return `<tr class="art${a.low||a.qty<0?' low':''}" data-id="${a.id}" tabindex="0" aria-expanded="${open===a.id}"><td>${T(a.articleNumber)}</td><td>${T(a.title)}</td><td class="num"><span class="big">${fmtN(a.qty)}</span> <span class="sup">${T(a.unitName)}</span></td><td><div class="meter"><i style="width:${Math.max(0,Math.min(100,a.qty/max*100))}%"></i>${a.min?`<u style="left:${a.min/max*100}%"></u>`:''}</div></td><td class="num"><input class="minin" type="number" min="0" step="any" value="${a.min||''}" placeholder="–" data-min="${a.id}" aria-label="Mindestbestand"></td><td class="num">+${fmtN(inn)}</td><td class="num">−${fmtN(out)}</td><td>${a.qty<0?'<span class="chip w">negativ, nachzählen</span>':a.low?'<span class="chip w">nachbestellen</span>':a.min?'<span class="chip ok">ausreichend</span>':'<span class="sup">kein Mindestbestand</span>'}</td></tr>`+
   (open===a.id?`<tr class="det"><td colspan="8"><b>Bewegungen ${T(a.title)}</b><div class="scroll"><table><tbody>${a.mv.length?a.mv.map((x,i)=>{const run=a.mv.slice(0,i+1).reduce((s,y)=>s+y.qty,0);return `<tr><td>${fmtD(x.date)}</td><td>${T(x.src)}</td><td>${T(x.ref)}</td><td class="num">${x.qty>0?'+':'−'}${fmtN(Math.abs(x.qty))}</td><td class="num">= ${fmtN(run)}</td></tr>`}).join(''):'<tr><td>Noch keine Bewegungen.</td></tr>'}</tbody></table></div>
   <div class="bar" style="margin-top:10px"><b>Zählung eintragen:</b><label>gezählt <input type="number" step="any" id="cnt" aria-label="Gezählte Menge"></label><label>am <input type="date" id="cntd" value="${new Date().toISOString().slice(0,10)}"></label><input id="cntn" placeholder="Notiz (optional)"><button class="p" data-count="${a.id}">Bestand übernehmen</button></div>
-  ${S.corrections.filter(c=>c.articleId===a.id).map(c=>`<span class="sup">Zählung ${fmtD(c.date)}: gezählt ${fmtN(c.counted)}, Korrektur ${c.qty>0?'+':''}${fmtN(c.qty)} <button class="l" data-delc="${c.id}">entfernen</button></span><br>`).join('')}</td></tr>`:'')}).join(''):`<tr><td colspan="8">${S.articles.length?'Keine Artikel gefunden.':'Noch keine Artikel. Bitte unter „Abruf & Einstellungen“ abrufen.'}</td></tr>`)+'</tbody>';
+  ${S.corrections.filter(c=>c.articleId===a.id).map(c=>`<span class="sup">Zählung ${fmtD(c.date)}: gezählt ${fmtN(c.counted)}, Korrektur ${c.qty>0?'+':''}${fmtN(c.qty)} <button class="l" data-delc="${c.id}">entfernen</button></span><br>`).join('')}</td></tr>`:'')}).join(''):`<tr><td colspan="8">${S.articles.length?'Keine Artikel gefunden.':S.openNames.length?'Noch keine Artikel. Unter „Artikel“ die Bezeichnungen aus deinen Rechnungen zuordnen.':'Noch keine Artikel. Bitte unter „Abruf & Einstellungen“ abrufen.'}</td></tr>`)+'</tbody>';
 }
 $('stock').addEventListener('click',async e=>{
  if(e.target.closest('input,button,label'))return handleStockButtons(e);
@@ -174,7 +185,7 @@ const stLabel={open:['offen','a'],paid:['bezahlt','ok'],paidoff:['erledigt','ok'
 function renderInvs(){const cn=S.settings.cnMode;
  $('invs').innerHTML=(S.salesTotal>S.sales.length?`<p class="sup">Angezeigt: die neuesten ${S.sales.length} von ${S.salesTotal} Belegen.</p>`:'')+(S.sales.length?S.sales.map(v=>{const [lab,c]=stLabel[v.status]||[v.status,''];const isCn=v.kind==='creditnote',price=isCn&&cn[v.id]==='price',counts=!['draft','voided'].includes(v.status),on=counts&&!price;
  return `<div class="inv"><div class="meta"><h3 class="${on?'':'strike'}">${isCn?'Gutschrift':'Rechnung'} ${T(v.voucherNumber)}</h3><span>${fmtD(v.date)}</span><span>${T(v.contactName)}</span><span class="chip ${c}">${T(lab)}</span>${isCn&&counts?`<label class="sup">Art: <select data-cn="${v.id}" aria-label="Art der Gutschrift"><option value="return"${price?'':' selected'}>Rückware – zurück ins Lager</option><option value="price"${price?' selected':''}>nur Preiskorrektur – kein Bestand</option></select></label>`:''}</div>
- ${v.lineItems&&v.lineItems.length?`<div class="scroll"><table class="stack"><thead><tr><th>Position</th><th class="num">Menge</th><th>Wirkung auf Bestand</th></tr></thead><tbody>${v.lineItems.map(l=>`<tr><td>${T(l.name)}</td><td class="num">${fmtN(l.quantity)} ${T(l.unitName)}</td><td>${price?'<span class="sup">keine (Preiskorrektur)</span>':!on?'—':l.type==='material'&&l.id?(isCn?'<span class="chip ok">+'+fmtN(l.quantity)+' zurück</span>':'<span class="chip">−'+fmtN(l.quantity)+'</span>'):l.type==='text'?'':/versand|fracht|porto/i.test(l.name)?'<span class="sup">keine (Nebenkosten)</span>':l.type==='service'?'<span class="sup">keine (Dienstleistung)</span>':'<span class="chip w">Freitext ohne Artikel – nicht gezählt</span>'}</td></tr>`).join('')}</tbody></table></div>`:''}</div>`}).join(''):'<p class="sup">Noch keine Ausgangsrechnungen abgerufen.</p>');}
+ ${v.lineItems&&v.lineItems.length?`<div class="scroll"><table class="stack"><thead><tr><th>Position</th><th class="num">Menge</th><th>Wirkung auf Bestand</th></tr></thead><tbody>${v.lineItems.map(l=>`<tr><td>${T(l.name)}</td><td class="num">${fmtN(l.quantity)} ${T(l.unitName)}</td><td>${price?'<span class="sup">keine (Preiskorrektur)</span>':!on?'—':l.type==='text'?'':l.articleId==='ignore'?'<span class="sup">kein Lagerartikel</span>':l.articleId?`<span class="chip${isCn?' ok':''}">${isCn?'+':'−'}${fmtN(l.quantity)} ${T(art(l.articleId)?.title||'')}</span>`:'<span class="chip a">noch nicht zugeordnet</span> <a href="#artikel" class="sup">zuordnen</a>'}</td></tr>`).join('')}</tbody></table></div>`:''}</div>`}).join(''):'<p class="sup">Noch keine Ausgangsrechnungen abgerufen.</p>');}
 $('invs').addEventListener('change',async e=>{const id=e.target.dataset.cn;if(!id)return;try{await api('/api/creditnote',{id,mode:e.target.value});await refresh()}catch(err){alertMsg(err)}});
 
 // ---- Wareneingang
@@ -200,21 +211,21 @@ $('inbox').addEventListener('click',async e=>{
  }catch(err){alertMsg(err)}});
 
 function renderReview(){const el=$('review');if(!R){el.innerHTML='';return}
- const opts=id=>`<option value="">– bitte wählen –</option><option value="ignore"${id==='ignore'?' selected':''}>nicht ins Lager (ignorieren)</option>`+S.articles.map(a=>`<option value="${a.id}"${a.id===id?' selected':''}>${T(a.articleNumber)} · ${T(a.title)}</option>`).join('');
+ const opts=id=>`<option value="">– bitte wählen –</option><option value="new"${id==='new'?' selected':''}>+ neuer Artikel</option><option value="ignore"${id==='ignore'?' selected':''}>nicht ins Lager (ignorieren)</option>`+S.articles.map(a=>`<option value="${a.id}"${a.id===id?' selected':''}>${T(a.articleNumber)} · ${T(a.title)}</option>`).join('');
  const chip={auto:'<span class="chip ok">automatisch erkannt</span>',suggest:'<span class="chip a">Vorschlag – bitte bestätigen</span>',cost:'<span class="chip">Nebenkosten</span>',none:'<span class="chip w">kein passender Artikel</span>'};
  const ready=R.kind==='price'||R.lines.every(l=>l.articleId);const sg=KL[R.kind][1];
  el.innerHTML=`<div class="inv"><div class="meta"><h3>${T(R.supplier)} · ${T(R.invoiceNumber)}</h3><span>${fmtD(R.date)}</span><span class="sup">${T(R.how||'')}</span></div>
  <div class="bar" style="margin:10px 0"><label>Belegart <select id="rkind" aria-label="Belegart">${Object.entries(KL).map(([k,[t]])=>`<option value="${k}"${R.kind===k?' selected':''}>${t}</option>`).join('')}</select></label>${R.kind==='price'?'<span class="chip">keine Bestandsänderung, nur zur Ablage</span>':R.kind==='return'?'<span class="chip w">Bestand sinkt</span>':''}</div>
  <div class="scroll"><table class="stack"><thead><tr><th>Lieferanten-Position</th><th class="num">Menge</th><th>Eigener Artikel</th><th class="num">Faktor</th><th class="num">= Bestand</th><th>Zuordnung</th></tr></thead><tbody>${R.lines.map((l,i)=>{const a=art(l.articleId);return `<tr><td>${T(l.name)}<br><span class="sup">${l.artNo?'Art.-Nr. '+T(l.artNo):''}${l.gtin?' · GTIN '+T(l.gtin):''}</span></td>
  <td class="num"><input type="number" min="0" step="any" data-i="${i}" data-f="quantity" value="${T(l.quantity)}" aria-label="Menge"> <span class="sup">${T(l.unit)}</span></td>
- <td><select data-i="${i}" data-f="articleId" aria-label="Eigener Artikel">${opts(l.articleId)}</select></td>
+ <td><select data-i="${i}" data-f="articleId" aria-label="Eigener Artikel">${opts(l.articleId)}</select>${l.articleId==='new'?`<br><input data-i="${i}" data-f="newTitle" value="${T(l.newTitle??l.name)}" aria-label="Name des neuen Artikels" style="margin-top:6px;width:100%"><br><input data-i="${i}" data-f="newUnit" value="${T(l.newUnit??'Stück')}" aria-label="Einheit" style="margin-top:6px;width:8em">`:''}</td>
  <td class="num">${l.articleId==='ignore'?'':`× <input type="number" min="0" step="any" data-i="${i}" data-f="factor" value="${T(l.factor)}" aria-label="Umrechnungsfaktor">`}</td>
- <td class="num">${a&&sg?'<b>'+sg+fmtN(+l.quantity*+l.factor)+'</b> '+T(a.unitName):'—'}</td>
+ <td class="num">${(a||l.articleId==='new')&&sg?'<b>'+sg+fmtN(+l.quantity*+l.factor)+'</b> '+T(a?a.unitName:(l.newUnit??'Stück')):'—'}</td>
  <td>${chip[l.state]}${l.state!=='auto'&&l.state!=='cost'&&l.articleId?`<br><label class="sup"><input type="checkbox" data-i="${i}" data-f="remember"${l.remember?' checked':''}> Zuordnung merken</label>`:''}${l.state==='none'&&!l.articleId?'<br><span class="sup">Artikel erst in Lexware anlegen (dann abrufen) oder ignorieren</span>':''}</td></tr>`}).join('')}</tbody></table></div>
  <div class="bar" style="margin-top:14px"><button class="p" id="book"${ready?'':' disabled'}>${R.kind==='price'?'Ohne Bestandsänderung ablegen':R.kind==='return'?'Rücksendung buchen':'Wareneingang buchen'}</button><button id="drop2">Schließen</button>${ready?'':'<span class="sup">Jede Position braucht einen Artikel oder „ignorieren“.</span>'}</div></div>`;
 }
 $('review').addEventListener('change',e=>{const t=e.target;if(t.id==='rkind'){R.kind=t.value;renderReview();return}if(t.dataset.i===undefined)return;const l=R.lines[+t.dataset.i],f=t.dataset.f;
- if(f==='remember')l.remember=t.checked;else if(f==='articleId'){l.articleId=t.value;if(l.state==='auto'||l.state==='cost'){l.state='suggest';l.remember=true}}else l[f]=t.value===''?0:+t.value;renderReview()});
+ if(f==='remember')l.remember=t.checked;else if(f==='newTitle'||f==='newUnit')l[f]=t.value;else if(f==='articleId'){l.articleId=t.value;if(l.state==='auto'||l.state==='cost'){l.state='suggest';l.remember=true}}else l[f]=t.value===''?0:+t.value;renderReview()});
 $('review').addEventListener('click',async e=>{if(e.target.id==='drop2'){R=null;renderReview();say('');return}
  if(e.target.id==='book'){e.target.disabled=true;try{const r=await api('/api/book',R);say((R.kind==='price'?`Gutschrift von ${R.supplier} abgelegt, Bestand unverändert.`:`Gebucht: ${r.receipt.lines.length} Position${r.receipt.lines.length===1?'':'en'} von ${R.supplier}.`)+(r.learned?` ${r.learned} neue Zuordnung${r.learned>1?'en':''} gemerkt.`:''));R=null;await refresh()}catch(err){e.target.disabled=false;say(err.message)}}});
 
@@ -231,6 +242,46 @@ function renderMaps(){const opts=id=>`<option value="ignore"${id==='ignore'?' se
 $('maps').addEventListener('change',async e=>{const t=e.target;try{if(t.dataset.mf!==undefined)await api('/api/map/update',{index:+t.dataset.mf,factor:+t.value});if(t.dataset.ma!==undefined)await api('/api/map/update',{index:+t.dataset.ma,articleId:t.value});await refresh()}catch(err){alertMsg(err)}});
 $('maps').addEventListener('click',async e=>{const b=e.target.closest('[data-md]');if(!b)return;if(!confirm('Zuordnung löschen?'))return;try{await api('/api/map/delete',{index:+b.dataset.md});await refresh()}catch(err){alertMsg(err)}});
 
+// ---- Artikel und Bezeichnungen
+let namesShown=100;
+function renderNames(){const L=S.openNames;
+ const opts=(sg)=>`<option value="new"${sg.type==='new'?' selected':''}>+ als neuen Artikel anlegen</option><option value="ignore"${sg.type==='ignore'?' selected':''}>kein Lagerartikel (ignorieren)</option>`+S.articles.map(a=>`<option value="${a.id}"${sg.type==='existing'&&sg.articleId===a.id?' selected':''}>${T(a.articleNumber)} · ${T(a.title)}</option>`).join('');
+ if(!L.length){$('names').innerHTML='<p class="sup">Alle Bezeichnungen sind zugeordnet.</p>';return}
+ const nNew=L.filter(e=>e.suggestion.type==='new').length,nEx=L.filter(e=>e.suggestion.type==='existing').length,nIg=L.filter(e=>e.suggestion.type==='ignore').length;
+ $('names').innerHTML=`<div class="bar"><button class="p" id="applyAll">Alle Vorschläge übernehmen (${L.length})</button><span class="sup">legt ${nNew} neue Artikel an, ordnet ${nEx} vorhandenen Artikeln zu, ignoriert ${nIg}. Ähnliche Schreibweisen landen beim selben Artikel. Prüf die Liste vorher kurz, danach kannst du im Abschnitt „Artikel“ umbenennen und zusammenführen.</span></div>
+ <div class="scroll"><table class="stack"><thead><tr><th>Bezeichnung in Rechnungen</th><th class="num">Vorkommen</th><th>Zuordnung</th><th>Neuer Artikel</th><th></th></tr></thead><tbody>${L.slice(0,namesShown).map((e,i)=>`<tr><td>${T(e.name)}<br><span class="sup">zuletzt ${fmtD(e.lastDate)} · ${T(e.examples.join(', '))}</span></td><td class="num">${e.count}× <span class="sup">(${fmtN(e.qty)} ${T(e.unitName)})</span></td>
+ <td><select data-ni="${i}" data-nf="target" aria-label="Zuordnung">${opts(e.suggestion)}</select>${e.suggestion.type==='existing'?`<br><span class="sup">Vorschlag (${e.suggestion.score} % ähnlich)</span>`:''}</td>
+ <td>${e.suggestion.groupWith?`<span class="sup">zusammen mit „${T(e.suggestion.groupWith)}“</span><br>`:''}${e.suggestion.type==='new'?`<input data-ni="${i}" data-nf="title" value="${T(e.suggestion.title)}" aria-label="Bezeichnung des neuen Artikels" style="width:100%"><br><input data-ni="${i}" data-nf="unit" value="${T(e.unitName||'Stück')}" aria-label="Einheit" style="margin-top:6px;width:8em">`:''}</td>
+ <td><button data-nok="${i}">Übernehmen</button></td></tr>`).join('')}</tbody></table></div>${L.length>namesShown?`<p><button class="l" id="moreNames">Weitere ${L.length-namesShown} anzeigen</button></p>`:''}`;
+}
+$('names').addEventListener('change',e=>{const t=e.target;if(t.dataset.nf!=='target')return;const en=S.openNames[+t.dataset.ni];en.suggestion=t.value==='new'?{type:'new',title:en.name}:t.value==='ignore'?{type:'ignore'}:{type:'existing',articleId:t.value,score:'gewählt'};renderNames()});
+$('names').addEventListener('click',async e=>{const t=e.target;try{
+ if(t.id==='moreNames'){namesShown+=100;renderNames();return}
+ if(t.id==='applyAll'){if(!confirm(`${S.openNames.length} Bezeichnungen nach Vorschlag übernehmen?`))return;t.disabled=true;const r=await api('/api/names/apply-all',{});say('');alert(`Fertig: ${r.created} neue Artikel, ${r.mapped} zu vorhandenen Artikeln, ${r.ignored} ignoriert.`);await refresh();return}
+ if(t.dataset.nok!==undefined){const i=+t.dataset.nok,en=S.openNames[i],row=t.closest('tr'),sel=row.querySelector('[data-nf=target]').value;
+  const title=row.querySelector('[data-nf=title]')?.value,unit=row.querySelector('[data-nf=unit]')?.value;
+  await api('/api/names/map',{key:en.key,name:en.name,target:sel,title,unitName:unit});await refresh()}
+ }catch(err){alertMsg(err)}});
+
+function renderArts(){const own=S.articles;
+ const opts=id=>S.articles.filter(a=>a.id!==id).map(a=>`<option value="${a.id}">${T(a.articleNumber)} · ${T(a.title)}</option>`).join('');
+ const uses=id=>S.saleMaps.filter(m=>m.articleId===id).length;
+ $('arts').innerHTML='<thead><tr><th>Nr.</th><th>Bezeichnung</th><th>Einheit</th><th class="num">Bestand</th><th>Zusammenführen in …</th><th></th></tr></thead><tbody>'+(own.length?own.map(a=>a.source==='eigen'?`<tr><td>${T(a.articleNumber)}</td><td><input data-au="${a.id}" data-af="title" value="${T(a.title)}" aria-label="Bezeichnung" style="width:100%"><br><span class="sup">${uses(a.id)} Bezeichnung${uses(a.id)===1?'':'en'} zugeordnet</span></td><td><input data-au="${a.id}" data-af="unitName" value="${T(a.unitName)}" aria-label="Einheit" style="width:7em"></td><td class="num">${fmtN(a.qty)}</td><td><select data-mfrom="${a.id}" aria-label="Zusammenführen in"><option value="">–</option>${opts(a.id)}</select></td><td><button class="l" data-adel="${a.id}">Löschen</button></td></tr>`:`<tr><td>${T(a.articleNumber)}</td><td>${T(a.title)}<br><span class="sup">aus Lexware</span></td><td>${T(a.unitName)}</td><td class="num">${fmtN(a.qty)}</td><td></td><td></td></tr>`).join(''):'<tr><td colspan="6">Noch keine Artikel.</td></tr>')+'</tbody>';
+ $('smc').textContent=S.saleMaps.length;
+ const aopts=id=>`<option value="ignore"${id==='ignore'?' selected':''}>kein Lagerartikel</option>`+S.articles.map(a=>`<option value="${a.id}"${a.id===id?' selected':''}>${T(a.articleNumber)} · ${T(a.title)}</option>`).join('');
+ $('smaps').innerHTML='<thead><tr><th>Bezeichnung in Rechnungen</th><th>Artikel</th><th></th></tr></thead><tbody>'+S.saleMaps.map(m=>`<tr><td>${T(m.name)}</td><td><select data-smk="${T(m.key)}" data-smn="${T(m.name)}" aria-label="Artikel">${aopts(m.articleId)}</select></td><td><button class="l" data-smu="${T(m.key)}">Zuordnung lösen</button></td></tr>`).join('')+'</tbody>';
+}
+$('v-artikel').addEventListener('change',async e=>{const t=e.target;try{
+ if(t.dataset.au){await api('/api/article/update',{id:t.dataset.au,[t.dataset.af]:t.value});await refresh()}
+ if(t.dataset.mfrom&&t.value){const a=art(t.dataset.mfrom),b=art(t.value);if(!confirm(`„${a.title}“ in „${b.title}“ aufgehen lassen? Alle Rechnungen, Wareneingänge und Zählungen von „${a.title}“ zählen dann bei „${b.title}“.`)){t.value='';return}await api('/api/article/merge',{from:t.dataset.mfrom,to:t.value});await refresh()}
+ if(t.dataset.smk){await api('/api/names/map',{key:t.dataset.smk,name:t.dataset.smn,target:t.value});await refresh()}
+ }catch(err){alertMsg(err)}});
+$('v-artikel').addEventListener('click',async e=>{const t=e.target;try{
+ if(t.id==='newArtB'){await api('/api/article/create',{title:$('newArt').value,unitName:$('newArtU').value});$('newArt').value='';await refresh()}
+ if(t.dataset.adel){if(!confirm('Artikel löschen?'))return;await api('/api/article/delete',{id:t.dataset.adel});await refresh()}
+ if(t.dataset.smu){await api('/api/names/unmap',{key:t.dataset.smu});await refresh()}
+ }catch(err){alertMsg(err)}});
+
 function renderStatus(){const c=S.config,f=S.lastFetch;
  $('syncbox').innerHTML=`<p>${S.sync.running?`<span class="spin"></span>Läuft: ${T(S.sync.step)}`:f?`Zuletzt: ${fmtDT(f.at)}<br><span class="sup">${T(f.summary)}</span>`:'Noch kein Abruf.'}</p>
  <div class="bar"><button class="p" id="fetchNow2"${S.sync.running||!c.lexware?' disabled':''}>Jetzt abrufen</button></div>
@@ -241,12 +292,12 @@ function renderStatus(){const c=S.config,f=S.lastFetch;
 }
 $('v-status').addEventListener('click',async e=>{try{if(e.target.id==='fetchNow2'){await api('/api/sync',{});await refresh()}if(e.target.id==='ucheck'){const u=await api('/api/update/check',{force:true});say(u.status==='aktuell'?'Du hast die neueste Version.':u.message||'');if(u.status==='aktuell')alert('Du hast die neueste Version.');await afterUpdate(u);return}if(e.target.id==='dtest'){await api('/api/discord/test',{});say('Testnachricht gesendet.');alert('Testnachricht an Discord gesendet.')}}catch(err){alertMsg(err)}});
 
-const VIEWS=['bestand','eingang','ausgang','zuordnung','status'];
+const VIEWS=['bestand','artikel','eingang','ausgang','zuordnung','status'];
 function route(){const h=location.hash.slice(1),v=VIEWS.includes(h)?h:'bestand';for(const x of VIEWS)$('v-'+x).classList.toggle('on',x===v);for(const a of document.querySelectorAll('nav a'))a.toggleAttribute('aria-current',a.getAttribute('href')==='#'+v)}
 window.addEventListener('hashchange',route);
 // Während der Eingabe in einer Tabelle nicht neu zeichnen (sonst gehen Eingaben beim automatischen Aktualisieren verloren)
 const busy=id=>{const a=document.activeElement;return a&&a.closest&&a.closest('#'+id)&&/INPUT|SELECT/.test(a.tagName)};
-function renderAll(){renderBanners();renderKpis();if(!busy('stock'))renderStock();renderInbox();if(!busy('review'))renderReview();renderRcpts();renderInvs();if(!busy('maps'))renderMaps();renderStatus()}
+function renderAll(){renderBanners();renderKpis();if(!busy('stock'))renderStock();renderInbox();if(!busy('review'))renderReview();renderRcpts();renderInvs();if(!busy('maps'))renderMaps();if(!busy('v-artikel')){renderNames();renderArts()}renderStatus()}
 // Beim Öffnen: nach neuer Version suchen. Wird eine eingespielt, startet der Dienst neu und die Seite lädt neu.
 async function afterUpdate(u){if(!u||u.status!=='installiert')return;await refresh();
  const t0=Date.now();await new Promise(r=>setTimeout(r,4000));

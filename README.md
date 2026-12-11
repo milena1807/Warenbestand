@@ -3,6 +3,7 @@
 Kleiner Dienst, der den Warenbestand aus Lexware Office führt:
 
 - **Abgang** aus Ausgangsrechnungen (`/v1/invoices`), **Rückware** aus Gutschriften (`/v1/credit-notes`), je Gutschrift umstellbar auf „nur Preiskorrektur“.
+- **Eigene Artikel** aus den Freitext-Positionen der Rechnungen (keine Artikel in Lexware nötig): Bezeichnung → Artikel wird einmal bestätigt (Vorschläge für ähnliche Schreibweisen, Versand/Rabatt als „kein Lagerartikel“), Artikel umbenennen und zusammenführen. Lexware-Artikel (Typ `material`) werden zusätzlich unterstützt.
 - **Zugang** aus Lieferantenrechnungen: Eingangsbelege (`/v1/voucherlist`, `/v1/vouchers`) haben in Lexware keine Positionen, deshalb holt der Dienst das PDF (`/v1/files/{id}`) und liest es mit der Claude-API aus. Neue Positionen werden einmal bestätigt und über eine Zuordnungstabelle (GTIN > Lieferant + Artikelnr. > Lieferant + Bezeichnung, mit Umrechnungsfaktor) künftig automatisch erkannt.
 - Bestand ab `startDatum` (01.01.2026), Altbestand per **Zählung** korrigierbar, **Mindestbestand** je Artikel.
 - Abruf täglich um `abrufUhrzeit` und per Knopf „Jetzt abrufen“. Meldungen per **Discord-Webhook**.

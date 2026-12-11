@@ -8,7 +8,7 @@ import { Store } from './store.js';
 import { Lexware } from './lexware.js';
 import { Ki } from './ki.js';
 import { syncAll, readPurchase, notifyLow } from './sync.js';
-import { prepareReview, book, cancelReceipt, stock, addCorrection, SALE_COUNTS, today } from './bestand.js';
+import { prepareReview, book, cancelReceipt, stock, addCorrection, SALE_COUNTS, today, openNames, mapName, applyAllNames, createArticle, updateArticle, mergeArticles, deleteArticle, saleArticle } from './bestand.js';
 import { discord } from './discord.js';
 import { Updater } from './update.js';
 
@@ -70,10 +70,12 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
       lastFetch: d.lastFetch,
       settings: { autoBook: d.settings.autoBook, cnMode: d.settings.cnMode },
       articles: st.map(({ mv, ...a }) => ({ ...a, mv })),
-      sales: sales.slice(0, 400),
+      sales: sales.slice(0, 400).map((x) => ({ ...x, lineItems: x.lineItems && x.lineItems.map((l) => ({ ...l, articleId: saleArticle(d, l) ?? null })) })),
       salesTotal: sales.length,
       salesCounted: sales.filter(SALE_COUNTS).length,
       purchases: purchases.map((p) => ({ ...p, review: p.extract && p.status !== 'keineWare' ? prepareReview(p.extract, d.articles, d.maps) : null })),
+      openNames: openNames(d, cfg.startDatum),
+      saleMaps: Object.entries(d.saleMaps || {}).map(([key, m]) => ({ key, ...m })).sort((a, b) => a.name.localeCompare(b.name, 'de')),
       receipts: d.receipts.slice().reverse(),
       maps: d.maps,
       corrections: d.corrections.slice().reverse(),
@@ -88,6 +90,17 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
       runSync('Knopf');
       return { started: true };
     },
+    'POST /api/names/map': async (b) => wrap(() => mapName(data(), b)),
+    'POST /api/names/apply-all': async () => wrap(() => applyAllNames(data(), cfg.startDatum)),
+    'POST /api/names/unmap': (b) => {
+      delete data().saleMaps[b.key];
+      store.save();
+      return { ok: true };
+    },
+    'POST /api/article/create': async (b) => wrap(() => createArticle(data(), b)),
+    'POST /api/article/update': async (b) => wrap(() => updateArticle(data(), b)),
+    'POST /api/article/merge': async (b) => wrap(() => mergeArticles(data(), b)),
+    'POST /api/article/delete': async (b) => wrap(() => deleteArticle(data(), b)),
     'POST /api/update/check': (b) => updater.check({ force: !!b.force }),
     'POST /api/settings': (b) => {
       if (typeof b.autoBook === 'boolean') data().settings.autoBook = b.autoBook;
@@ -198,6 +211,18 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
       return { ok: true };
     },
   };
+
+  async function wrap(fn) {
+    let r;
+    try {
+      r = fn();
+    } catch (e) {
+      throw httpError(400, e.message);
+    }
+    store.save();
+    await notifyLow({ store, cfg });
+    return r ?? { ok: true };
+  }
 
   async function uploadPdf(req) {
     const buf = await readBody(req, 30 * 1024 * 1024);

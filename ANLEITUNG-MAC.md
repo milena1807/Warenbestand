@@ -54,10 +54,11 @@ Ab jetzt startet der Dienst bei jeder Anmeldung am Mac von selbst. Er ist nur au
 
 1. Der erste Abruf startet kurz nach der Installation von selbst. Sonst unter **Abruf & Einstellungen** auf **Jetzt abrufen** klicken. Beim ersten Mal holt das Programm alle Artikel und Belege seit 01.01.2026. Das kann 10 bis 30 Minuten dauern. Der Mac sollte dabei nicht einschlafen.
 2. Unter **Abruf & Einstellungen** bei Discord **Testnachricht senden** klicken.
-3. **Wareneingang**: die ausgelesenen Lieferantenrechnungen prüfen. Neue Positionen ordnest du einmal einem Artikel zu und stellst den Faktor ein (z. B. Karton mit 12 Flaschen = 12). Danach erkennt das Programm sie selbst.
-4. **Bestand**: Mit „nur negative“ filtern. Diese Artikel einmal zählen: Zeile anklicken, gezählte Menge eintragen, **Bestand übernehmen**.
-5. **Mindestbestand** in der Spalte eintragen.
-6. Wenn die Zuordnungen nach ein paar Wochen stabil sind: im Wareneingang **„Rechnungen automatisch buchen …“** einschalten.
+3. **Artikel**: Da du in Lexware keine Artikel anlegst, macht das Programm aus den Positionsbezeichnungen deiner Rechnungen eigene Artikel. Unter **Artikel** stehen alle neuen Bezeichnungen mit einem Vorschlag: neuer Artikel, vorhandener Artikel (andere Schreibweise) oder „kein Lagerartikel“ (Versand, Rabatt …). Liste kurz durchsehen, dann **Alle Vorschläge übernehmen**. Danach kannst du Artikel umbenennen und doppelte zusammenführen. Kommt später eine neue Bezeichnung vor, erscheint sie wieder dort und in Discord.
+4. **Wareneingang**: die ausgelesenen Lieferantenrechnungen prüfen. Neue Positionen ordnest du einmal einem Artikel zu (oder legst mit „+ neuer Artikel“ einen an) und stellst den Faktor ein (z. B. Karton mit 12 Flaschen = 12). Danach erkennt das Programm sie selbst.
+5. **Bestand**: Mit „nur negative“ filtern. Diese Artikel einmal zählen: Zeile anklicken, gezählte Menge eintragen, **Bestand übernehmen**.
+6. **Mindestbestand** in der Spalte eintragen.
+7. Wenn die Zuordnungen nach ein paar Wochen stabil sind: im Wareneingang **„Rechnungen automatisch buchen …“** einschalten.
 
 ---
 
