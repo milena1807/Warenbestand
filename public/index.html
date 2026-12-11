@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warenbestand</title>
+<style>
+/* Gestaltung aus dem Prototyp: ruhig, sachlich, wie ein Lagerbuch. Weiß, Tinte, Petrol, Warnrot sparsam. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d1416);--ink:light-dark(#14161a,#e6ecec);--mut:light-dark(#5b6168,#9aa6a8);--rule:light-dark(#dfe2e4,#24302f);--soft:light-dark(#f3f6f6,#132022);--teal:light-dark(#0b5d63,#5fb8bd);--tealbg:light-dark(#e3f0f0,#12302f);--warn:light-dark(#b3261e,#ff8a80);--warnbg:light-dark(#fbeceb,#3a1716);--amb:light-dark(#8a5a00,#f0bd5a);--ambbg:light-dark(#fdf3dd,#33280f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Segoe UI",Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2{font-family:Georgia,"Times New Roman",serif;font-weight:400;line-height:1.08;text-wrap:balance;margin:0}
+h1{font-size:clamp(32px,4.5vw,48px)}h2{font-size:clamp(22px,2.6vw,28px);margin-bottom:6px}
+.sub{color:var(--mut);margin:6px 0 0}
+.note{font-size:13px;color:var(--mut)}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:2px solid var(--ink);border-bottom:1px solid var(--rule);margin-top:22px}
+.kpi{padding:14px 16px 14px 0}.kpi+.kpi{padding-left:16px;border-left:1px solid var(--rule)}
+.kpi b{display:block;font:400 clamp(26px,3.4vw,38px)/1.1 Georgia,"Times New Roman",serif}.kpi span{font-size:13px;color:var(--mut)}
+.kpi.w b{color:var(--warn)}
+nav{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--rule);margin-top:24px}
+nav a{padding:12px 14px;color:var(--mut);text-decoration:none;font-weight:500;border-bottom:3px solid transparent;margin-bottom:-1px}
+nav a[aria-current]{color:var(--ink);border-color:var(--teal)}
+nav a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.view{display:none;padding-top:22px}.view.on{display:block}
+table{width:100%;border-collapse:collapse}th{font-size:13px;font-weight:600;color:var(--mut);text-align:left;border-bottom:1px solid var(--ink);padding:8px 10px 8px 0}
+td{border-bottom:1px solid var(--rule);padding:10px 10px 10px 0;vertical-align:top}.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+tr.art{cursor:pointer}tr.art:hover td{background:var(--soft)}
+.big{font:400 24px/1 Georgia,"Times New Roman",serif}
+.meter{height:8px;background:var(--soft);border-radius:4px;position:relative;margin-top:8px;min-width:90px}.meter i{position:absolute;inset:0 auto 0 0;border-radius:4px;background:var(--teal)}.meter u{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink)}
+.low .meter i{background:var(--warn)}.low .big{color:var(--warn)}
+.chip{display:inline-block;font-size:13px;padding:2px 9px;border-radius:99px;background:var(--soft);white-space:nowrap}
+.chip.ok{background:var(--tealbg);color:var(--teal)}.chip.w{background:var(--warnbg);color:var(--warn)}.chip.a{background:var(--ambbg);color:var(--amb)}
+.det td{background:var(--soft);padding:12px 14px}.det table td{border-color:var(--rule);padding:5px 10px 5px 0;background:none}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}
+input,select{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:6px;padding:9px 10px;min-height:44px}
+input[type=number]{width:5.5em;text-align:right}input[type=checkbox]{min-height:0;width:20px;height:20px;accent-color:var(--teal)}
+button{font:inherit;font-weight:600;min-height:44px;padding:0 16px;border-radius:6px;border:1px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
+button.p{background:var(--teal);border-color:var(--teal);color:#fff}button:disabled{opacity:.45;cursor:default}
+button.l{border:0;padding:0 6px;color:var(--teal);background:none}
+.drop{border:2px dashed var(--rule);border-radius:10px;padding:26px;text-align:center;background:var(--soft)}.drop.hov{border-color:var(--teal)}
+.inv{border-top:1px solid var(--ink);padding:14px 0 18px}.inv h3{margin:0;font-size:17px}.inv .meta{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;color:var(--mut);font-size:14px}
+pre{overflow-x:auto;background:var(--soft);padding:12px;border-radius:6px;font-size:13px;max-height:340px}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px}
+ul.plain{padding-left:18px;margin:8px 0}ul.plain li{margin:6px 0}
+.sup{font-size:13px;color:var(--mut)}.strike{color:var(--mut);text-decoration:line-through}
+#msg{min-height:24px;margin:10px 0;font-weight:500}
+footer{border-top:1px solid var(--rule);margin-top:40px;padding-top:16px;display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center}
+.scroll{overflow-x:auto}
+@media(max-width:760px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi:nth-child(3){padding-left:0;border-left:0}.kpi:nth-child(n+3){border-top:1px solid var(--rule)}.cols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}nav a{padding:10px 8px}}
+@media(prefers-reduced-motion:no-preference){.meter i{transition:width .5s ease}}
+.banner{border:1px solid var(--rule);border-left:4px solid var(--amb);background:var(--ambbg);padding:10px 14px;border-radius:6px;margin-top:16px}
+.banner.err{border-left-color:var(--warn);background:var(--warnbg)}
+details summary{cursor:pointer;font-weight:600;margin:14px 0 8px}
+.minin{width:4.5em}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--teal);border-right-color:transparent;border-radius:50%;animation:sp 1s linear infinite;vertical-align:-2px;margin-right:6px}@keyframes sp{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div class="band"><div class="wrap">
+  <h1>Warenbestand</h1>
+  <p class="sub">Berechnet aus Ausgangsrechnungen in Lexware Office und geprüften Lieferantenrechnungen.</p>
+  <div id="banners"></div>
+  <div class="kpis" id="kpis"></div>
+  <nav id="nav">
+    <a href="#bestand">Bestand</a><a href="#eingang">Wareneingang</a><a href="#ausgang">Warenausgang</a><a href="#zuordnung">Zuordnungen</a><a href="#status">Abruf &amp; Einstellungen</a>
+  </nav>
+
+  <section class="view" id="v-bestand">
+    <div class="bar"><input id="q" type="search" placeholder="Artikel suchen" aria-label="Artikel suchen"><label><input type="checkbox" id="onlyLow"> nur unter Mindestbestand</label><label><input type="checkbox" id="onlyNeg"> nur negative</label></div>
+    <div class="scroll"><table class="stack" id="stock"></table></div>
+    <p class="note">Zeile anklicken für alle Bewegungen und zum Eintragen einer Zählung. Mindestbestand direkt in der Spalte ändern. Negative Bestände bedeuten meist Ware aus 2025: einmal nachzählen und als Zählung eintragen.</p>
+  </section>
+
+  <section class="view" id="v-eingang">
+    <h2>Wareneingang</h2>
+    <p class="sub">Lieferantenrechnungen, die du in Lexware hochlädst, holt das Programm beim Abruf automatisch und liest sie mit KI aus. Du prüfst hier Belegart, Mengen und Faktoren und buchst.</p>
+    <div class="inv" id="inbox"></div>
+    <div id="msg" role="status"></div>
+    <div id="review"></div>
+    <details id="manual"><summary>PDF von Hand hochladen (z. B. Beleg, der nicht in Lexware liegt)</summary>
+      <div class="drop" id="drop"><p style="margin:0 0 12px"><b>Lieferantenrechnung als PDF hierher ziehen</b> oder</p><input type="file" id="file" accept="application/pdf,image/*" style="min-height:0"></div>
+    </details>
+    <div id="nogoods"></div>
+    <h2 style="margin-top:28px">Gebuchte Wareneingänge</h2>
+    <div class="scroll"><table class="stack" id="rcpts"></table></div>
+  </section>
+
+  <section class="view" id="v-ausgang">
+    <h2>Ausgangsrechnungen aus Lexware</h2>
+    <p class="sub">Gezählt werden Positionen mit Artikel aus Lexware (Typ <code>material</code>); Entwürfe und stornierte Belege nicht. Bei Kunden-Gutschriften wählst du, ob Ware zurückkam oder nur der Preis korrigiert wurde.</p>
+    <div id="invs"></div>
+  </section>
+
+  <section class="view" id="v-zuordnung">
+    <h2>Zuordnung Lieferantenartikel → eigener Artikel</h2>
+    <p class="sub">Einmal bestätigt, wird die Position beim nächsten Mal automatisch erkannt: zuerst über GTIN/EAN, dann über Lieferant und Lieferanten-Artikelnummer, sonst über die Bezeichnung.</p>
+    <div class="scroll"><table class="stack" id="maps"></table></div>
+  </section>
+
+  <section class="view" id="v-status">
+    <div class="cols">
+      <div><h2>Abruf aus Lexware</h2><div id="syncbox"></div></div>
+      <div><h2>Einstellungen</h2><div id="setbox"></div></div>
+    </div>
+  </section>
+  <footer><span class="note" id="foot"></span></footer>
+</div></div>
+<script>
+{
+const $=id=>document.getElementById(id);
+const T=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtD=d=>{if(!d)return'';const [y,m,t]=String(d).slice(0,10).split('-');return `${t}.${m}.${y}`};
+const fmtDT=iso=>iso?new Date(iso).toLocaleString('de-DE',{dateStyle:'medium',timeStyle:'short'}):'';
+const fmtN=n=>Number(n).toLocaleString('de-DE',{maximumFractionDigits:3});
+const nz=s=>String(s||'').toLowerCase().replace(/ä/g,'ae').replace(/ö/g,'oe').replace(/ü/g,'ue').replace(/ß/g,'ss').replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
+const say=t=>{$('msg').textContent=t};
+
+async function api(path,body,opts={}){
+ const res=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':opts.type||'application/json','X-Warenbestand':'1'},body:opts.type?body:JSON.stringify(body)});
+ const j=await res.json().catch(()=>({error:'Ungültige Antwort'}));
+ if(!res.ok)throw new Error(j.error||('Fehler '+res.status));return j;
+}
+
+let S=null,R=null,open=null,poll=null;
+const art=id=>S.articles.find(a=>a.id===id);
+
+async function refresh(){try{S=await api('/api/state');renderAll()}catch(e){$('banners').innerHTML=`<div class="banner err">Der Dienst antwortet nicht: ${T(e.message)}</div>`}
+ clearTimeout(poll);if(S&&S.sync.running)poll=setTimeout(refresh,2000)}
+
+function renderBanners(){const c=S.config,b=[];
+ if(!c.lexware)b.push('<div class="banner err"><b>Lexware-Schlüssel fehlt.</b> Bitte in <code>konfiguration.json</code> eintragen und den Dienst neu starten (siehe Anleitung).</div>');
+ if(!c.ki)b.push('<div class="banner err"><b>Claude-Schlüssel fehlt.</b> Ohne ihn können Lieferantenrechnungen nicht ausgelesen werden.</div>');
+ if(S.sync.running)b.push(`<div class="banner"><span class="spin"></span>Abruf läuft: ${T(S.sync.step)}</div>`);
+ else if(S.lastFetch&&!S.lastFetch.ok)b.push(`<div class="banner err">Letzter Abruf (${fmtDT(S.lastFetch.at)}): ${T(S.lastFetch.summary)}</div>`);
+ $('banners').innerHTML=b.join('');
+ $('foot').textContent=S.lastFetch?`Zuletzt abgerufen: ${fmtDT(S.lastFetch.at)} · nächster automatischer Abruf täglich ${c.abrufUhrzeit} Uhr · Bestand ab ${fmtD(c.startDatum)}`:'Noch kein Abruf aus Lexware.';
+}
+
+function renderKpis(){const st=S.articles,low=st.filter(a=>a.low).length,neg=st.filter(a=>a.qty<0).length,todo=S.purchases.filter(p=>p.status==='neu'||p.status==='fehler').length;
+ $('kpis').innerHTML=`<div class="kpi"><b>${st.length}</b><span>Lagerartikel</span></div><div class="kpi${low?' w':''}"><b>${low}</b><span>unter Mindestbestand</span></div><div class="kpi${neg?' w':''}"><b>${neg}</b><span>negativ, nachzählen</span></div><div class="kpi${todo?' w':''}"><b>${todo}</b><span>Wareneingänge zu prüfen</span></div>`;}
+
+function renderStock(){
+ const q=nz($('q').value),only=$('onlyLow').checked,neg=$('onlyNeg').checked;
+ const rows=S.articles.filter(a=>(!q||nz(a.title+' '+a.articleNumber).includes(q))&&(!only||a.low)&&(!neg||a.qty<0));
+ const max=Math.max(...S.articles.map(a=>Math.max(a.qty,a.min*2)),1);
+ $('stock').innerHTML='<thead><tr><th>Artikel-Nr.</th><th>Artikel</th><th class="num">Bestand</th><th style="width:20%">Bestand / Mindestbestand</th><th class="num">Mindestbestand</th><th class="num">Zugänge</th><th class="num">Abgänge</th><th>Status</th></tr></thead><tbody>'+
+ (rows.length?rows.map(a=>{const inn=a.mv.filter(x=>x.qty>0).reduce((s,x)=>s+x.qty,0),out=Math.abs(a.mv.filter(x=>x.qty<0).reduce((s,x)=>s+x.qty,0));
+  return `<tr class="art${a.low||a.qty<0?' low':''}" data-id="${a.id}" tabindex="0" aria-expanded="${open===a.id}"><td>${T(a.articleNumber)}</td><td>${T(a.title)}</td><td class="num"><span class="big">${fmtN(a.qty)}</span> <span class="sup">${T(a.unitName)}</span></td><td><div class="meter"><i style="width:${Math.max(0,Math.min(100,a.qty/max*100))}%"></i>${a.min?`<u style="left:${a.min/max*100}%"></u>`:''}</div></td><td class="num"><input class="minin" type="number" min="0" step="any" value="${a.min||''}" placeholder="–" data-min="${a.id}" aria-label="Mindestbestand"></td><td class="num">+${fmtN(inn)}</td><td class="num">−${fmtN(out)}</td><td>${a.qty<0?'<span class="chip w">negativ, nachzählen</span>':a.low?'<span class="chip w">nachbestellen</span>':a.min?'<span class="chip ok">ausreichend</span>':'<span class="sup">kein Mindestbestand</span>'}</td></tr>`+
+  (open===a.id?`<tr class="det"><td colspan="8"><b>Bewegungen ${T(a.title)}</b><div class="scroll"><table><tbody>${a.mv.length?a.mv.map((x,i)=>{const run=a.mv.slice(0,i+1).reduce((s,y)=>s+y.qty,0);return `<tr><td>${fmtD(x.date)}</td><td>${T(x.src)}</td><td>${T(x.ref)}</td><td class="num">${x.qty>0?'+':'−'}${fmtN(Math.abs(x.qty))}</td><td class="num">= ${fmtN(run)}</td></tr>`}).join(''):'<tr><td>Noch keine Bewegungen.</td></tr>'}</tbody></table></div>
+  <div class="bar" style="margin-top:10px"><b>Zählung eintragen:</b><label>gezählt <input type="number" step="any" id="cnt" aria-label="Gezählte Menge"></label><label>am <input type="date" id="cntd" value="${new Date().toISOString().slice(0,10)}"></label><input id="cntn" placeholder="Notiz (optional)"><button class="p" data-count="${a.id}">Bestand übernehmen</button></div>
+  ${S.corrections.filter(c=>c.articleId===a.id).map(c=>`<span class="sup">Zählung ${fmtD(c.date)}: gezählt ${fmtN(c.counted)}, Korrektur ${c.qty>0?'+':''}${fmtN(c.qty)} <button class="l" data-delc="${c.id}">entfernen</button></span><br>`).join('')}</td></tr>`:'')}).join(''):`<tr><td colspan="8">${S.articles.length?'Keine Artikel gefunden.':'Noch keine Artikel. Bitte unter „Abruf & Einstellungen“ abrufen.'}</td></tr>`)+'</tbody>';
+}
+$('stock').addEventListener('click',async e=>{
+ if(e.target.closest('input,button,label'))return handleStockButtons(e);
+ const r=e.target.closest('tr.art');if(!r)return;open=open===r.dataset.id?null:r.dataset.id;renderStock()});
+async function handleStockButtons(e){const b=e.target.closest('button');if(!b)return;
+ try{if(b.dataset.count){await api('/api/correction',{articleId:b.dataset.count,counted:$('cnt').value===''?NaN:+$('cnt').value,date:$('cntd').value,note:$('cntn').value});await refresh()}
+ if(b.dataset.delc){await api('/api/correction/delete',{id:b.dataset.delc});await refresh()}}catch(err){alertMsg(err)}}
+$('stock').addEventListener('change',async e=>{const id=e.target.dataset.min;if(!id)return;try{await api('/api/min',{articleId:id,min:+e.target.value||0});await refresh()}catch(err){alertMsg(err)}});
+$('stock').addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('tr.art')){e.preventDefault();open=open===e.target.dataset.id?null:e.target.dataset.id;renderStock()}});
+['q','onlyLow','onlyNeg'].forEach(id=>$(id).addEventListener('input',renderStock));
+const alertMsg=err=>{say(err.message);$('banners').insertAdjacentHTML('afterbegin',`<div class="banner err">${T(err.message)}</div>`)};
+
+const stLabel={open:['offen','a'],paid:['bezahlt','ok'],paidoff:['erledigt','ok'],draft:['Entwurf – nicht gezählt',''],voided:['storniert – nicht gezählt',''],overdue:['überfällig','a'],transferred:['übertragen','ok'],sepadebit:['Lastschrift','ok']};
+function renderInvs(){const cn=S.settings.cnMode;
+ $('invs').innerHTML=(S.salesTotal>S.sales.length?`<p class="sup">Angezeigt: die neuesten ${S.sales.length} von ${S.salesTotal} Belegen.</p>`:'')+(S.sales.length?S.sales.map(v=>{const [lab,c]=stLabel[v.status]||[v.status,''];const isCn=v.kind==='creditnote',price=isCn&&cn[v.id]==='price',counts=!['draft','voided'].includes(v.status),on=counts&&!price;
+ return `<div class="inv"><div class="meta"><h3 class="${on?'':'strike'}">${isCn?'Gutschrift':'Rechnung'} ${T(v.voucherNumber)}</h3><span>${fmtD(v.date)}</span><span>${T(v.contactName)}</span><span class="chip ${c}">${T(lab)}</span>${isCn&&counts?`<label class="sup">Art: <select data-cn="${v.id}" aria-label="Art der Gutschrift"><option value="return"${price?'':' selected'}>Rückware – zurück ins Lager</option><option value="price"${price?' selected':''}>nur Preiskorrektur – kein Bestand</option></select></label>`:''}</div>
+ ${v.lineItems&&v.lineItems.length?`<div class="scroll"><table class="stack"><thead><tr><th>Position</th><th class="num">Menge</th><th>Wirkung auf Bestand</th></tr></thead><tbody>${v.lineItems.map(l=>`<tr><td>${T(l.name)}</td><td class="num">${fmtN(l.quantity)} ${T(l.unitName)}</td><td>${price?'<span class="sup">keine (Preiskorrektur)</span>':!on?'—':l.type==='material'&&l.id?(isCn?'<span class="chip ok">+'+fmtN(l.quantity)+' zurück</span>':'<span class="chip">−'+fmtN(l.quantity)+'</span>'):l.type==='text'?'':/versand|fracht|porto/i.test(l.name)?'<span class="sup">keine (Nebenkosten)</span>':l.type==='service'?'<span class="sup">keine (Dienstleistung)</span>':'<span class="chip w">Freitext ohne Artikel – nicht gezählt</span>'}</td></tr>`).join('')}</tbody></table></div>`:''}</div>`}).join(''):'<p class="sup">Noch keine Ausgangsrechnungen abgerufen.</p>');}
+$('invs').addEventListener('change',async e=>{const id=e.target.dataset.cn;if(!id)return;try{await api('/api/creditnote',{id,mode:e.target.value});await refresh()}catch(err){alertMsg(err)}});
+
+// ---- Wareneingang
+const KL={invoice:['Rechnung: Wareneingang','+'],return:['Gutschrift: Rücksendung an Lieferant','−'],price:['Gutschrift: nur Preiskorrektur','']};
+function renderInbox(){const open=S.purchases.filter(p=>p.status==='neu'||p.status==='fehler');
+ $('inbox').innerHTML=`<div class="meta"><h3>Neu aus Lexware</h3></div>
+ <div class="bar" style="margin:8px 0 10px"><button class="p" id="fetchNow"${S.sync.running||!S.config.lexware?' disabled':''}>${S.sync.running?'Abruf läuft …':'Jetzt abrufen'}</button><span class="sup">${S.lastFetch?'Zuletzt abgerufen: '+fmtDT(S.lastFetch.at):'Noch nicht abgerufen'} · automatisch täglich ${T(S.config.abrufUhrzeit)} Uhr</span></div>
+ <label class="bar" style="margin:0 0 10px"><input type="checkbox" id="autoBook"${S.settings.autoBook?' checked':''}> Rechnungen automatisch buchen, wenn alle Positionen schon bekannt sind</label>
+ ${open.length?`<div class="scroll"><table class="stack"><thead><tr><th>Datum</th><th>Lieferant</th><th>Beleg</th><th>Erkannt</th><th></th></tr></thead><tbody>${open.map(p=>{const rv=p.review;const n=rv?rv.lines.filter(l=>l.state==='suggest'||l.state==='none').length:0;
+  return `<tr><td>${fmtD(p.date)}</td><td>${T(p.extract?.supplier||p.contactName)}</td><td>${T(p.extract?.invoiceNumber||p.voucherNumber)}${p.kind==='purchasecreditnote'?' <span class="chip">Gutschrift</span>':''}</td><td>${p.status==='fehler'?`<span class="chip w">Fehler</span> <span class="sup">${T(p.error)}</span>`:n?`<span class="chip a">${n} neue Position${n>1?'en':''}</span>`:'<span class="chip ok">alles bekannt</span>'}</td><td>${p.status==='fehler'?`<button data-retry="${p.id}">Erneut auslesen</button>`:`<button data-in="${p.id}">Prüfen</button>`} <button class="l" data-dismiss="${p.id}">Kein Wareneingang</button></td></tr>`}).join('')}</tbody></table></div>`:'<p class="sup">Keine offenen Wareneingänge.</p>'}`;
+ const ng=S.purchases.filter(p=>p.status==='keineWare'||p.status==='verworfen');
+ $('nogoods').innerHTML=ng.length?`<details><summary>Eingangsbelege ohne Ware (${ng.length})</summary><p class="sup">Von der KI als „keine Handelsware“ erkannt (z. B. Miete, Telefon) oder von dir verworfen. Falls doch Ware dabei ist: „doch prüfen“.</p><div class="scroll"><table class="stack"><tbody>${ng.map(p=>`<tr><td>${fmtD(p.date)}</td><td>${T(p.contactName||p.extract?.supplier)}</td><td>${T(p.voucherNumber)}</td><td>${p.status==='verworfen'?'verworfen':'keine Ware'}</td><td><button class="l" data-reopen="${p.id}">doch prüfen</button></td></tr>`).join('')}</tbody></table></div></details>`:'';
+}
+$('nogoods').addEventListener('click',async e=>{const b=e.target.closest('[data-reopen]');if(!b)return;try{await api('/api/purchase/status',{id:b.dataset.reopen,status:'neu'});await refresh()}catch(err){alertMsg(err)}});
+$('inbox').addEventListener('change',async e=>{if(e.target.id!=='autoBook')return;try{await api('/api/settings',{autoBook:e.target.checked});await refresh()}catch(err){alertMsg(err)}});
+$('inbox').addEventListener('click',async e=>{
+ try{
+ if(e.target.id==='fetchNow'){await api('/api/sync',{});say('Abruf gestartet …');await refresh();return}
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.retry){b.disabled=true;say('Beleg wird erneut ausgelesen …');await api('/api/purchase/retry',{id:b.dataset.retry});say('Ausgelesen – bitte prüfen.');await refresh();return}
+ if(b.dataset.dismiss){await api('/api/purchase/status',{id:b.dataset.dismiss,status:'verworfen'});if(R&&R.purchaseId===b.dataset.dismiss)R=null;await refresh();return}
+ if(b.dataset.in){const p=S.purchases.find(x=>x.id===b.dataset.in);R={...JSON.parse(JSON.stringify(p.review)),purchaseId:p.id,how:'aus Lexware-Beleg, automatisch ausgelesen – Mengen bitte prüfen'};say('');renderReview();$('review').scrollIntoView({behavior:'smooth',block:'start'})}
+ }catch(err){alertMsg(err)}});
+
+function renderReview(){const el=$('review');if(!R){el.innerHTML='';return}
+ const opts=id=>`<option value="">– bitte wählen –</option><option value="ignore"${id==='ignore'?' selected':''}>nicht ins Lager (ignorieren)</option>`+S.articles.map(a=>`<option value="${a.id}"${a.id===id?' selected':''}>${T(a.articleNumber)} · ${T(a.title)}</option>`).join('');
+ const chip={auto:'<span class="chip ok">automatisch erkannt</span>',suggest:'<span class="chip a">Vorschlag – bitte bestätigen</span>',cost:'<span class="chip">Nebenkosten</span>',none:'<span class="chip w">kein passender Artikel</span>'};
+ const ready=R.kind==='price'||R.lines.every(l=>l.articleId);const sg=KL[R.kind][1];
+ el.innerHTML=`<div class="inv"><div class="meta"><h3>${T(R.supplier)} · ${T(R.invoiceNumber)}</h3><span>${fmtD(R.date)}</span><span class="sup">${T(R.how||'')}</span></div>
+ <div class="bar" style="margin:10px 0"><label>Belegart <select id="rkind" aria-label="Belegart">${Object.entries(KL).map(([k,[t]])=>`<option value="${k}"${R.kind===k?' selected':''}>${t}</option>`).join('')}</select></label>${R.kind==='price'?'<span class="chip">keine Bestandsänderung, nur zur Ablage</span>':R.kind==='return'?'<span class="chip w">Bestand sinkt</span>':''}</div>
+ <div class="scroll"><table class="stack"><thead><tr><th>Lieferanten-Position</th><th class="num">Menge</th><th>Eigener Artikel</th><th class="num">Faktor</th><th class="num">= Bestand</th><th>Zuordnung</th></tr></thead><tbody>${R.lines.map((l,i)=>{const a=art(l.articleId);return `<tr><td>${T(l.name)}<br><span class="sup">${l.artNo?'Art.-Nr. '+T(l.artNo):''}${l.gtin?' · GTIN '+T(l.gtin):''}</span></td>
+ <td class="num"><input type="number" min="0" step="any" data-i="${i}" data-f="quantity" value="${T(l.quantity)}" aria-label="Menge"> <span class="sup">${T(l.unit)}</span></td>
+ <td><select data-i="${i}" data-f="articleId" aria-label="Eigener Artikel">${opts(l.articleId)}</select></td>
+ <td class="num">${l.articleId==='ignore'?'':`× <input type="number" min="0" step="any" data-i="${i}" data-f="factor" value="${T(l.factor)}" aria-label="Umrechnungsfaktor">`}</td>
+ <td class="num">${a&&sg?'<b>'+sg+fmtN(+l.quantity*+l.factor)+'</b> '+T(a.unitName):'—'}</td>
+ <td>${chip[l.state]}${l.state!=='auto'&&l.state!=='cost'&&l.articleId?`<br><label class="sup"><input type="checkbox" data-i="${i}" data-f="remember"${l.remember?' checked':''}> Zuordnung merken</label>`:''}${l.state==='none'&&!l.articleId?'<br><span class="sup">Artikel erst in Lexware anlegen (dann abrufen) oder ignorieren</span>':''}</td></tr>`}).join('')}</tbody></table></div>
+ <div class="bar" style="margin-top:14px"><button class="p" id="book"${ready?'':' disabled'}>${R.kind==='price'?'Ohne Bestandsänderung ablegen':R.kind==='return'?'Rücksendung buchen':'Wareneingang buchen'}</button><button id="drop2">Schließen</button>${ready?'':'<span class="sup">Jede Position braucht einen Artikel oder „ignorieren“.</span>'}</div></div>`;
+}
+$('review').addEventListener('change',e=>{const t=e.target;if(t.id==='rkind'){R.kind=t.value;renderReview();return}if(t.dataset.i===undefined)return;const l=R.lines[+t.dataset.i],f=t.dataset.f;
+ if(f==='remember')l.remember=t.checked;else if(f==='articleId'){l.articleId=t.value;if(l.state==='auto'||l.state==='cost'){l.state='suggest';l.remember=true}}else l[f]=t.value===''?0:+t.value;renderReview()});
+$('review').addEventListener('click',async e=>{if(e.target.id==='drop2'){R=null;renderReview();say('');return}
+ if(e.target.id==='book'){e.target.disabled=true;try{const r=await api('/api/book',R);say((R.kind==='price'?`Gutschrift von ${R.supplier} abgelegt, Bestand unverändert.`:`Gebucht: ${r.receipt.lines.length} Position${r.receipt.lines.length===1?'':'en'} von ${R.supplier}.`)+(r.learned?` ${r.learned} neue Zuordnung${r.learned>1?'en':''} gemerkt.`:''));R=null;await refresh()}catch(err){e.target.disabled=false;say(err.message)}}});
+
+async function upload(f){if(!f)return;say('PDF wird ausgelesen … (dauert etwa 10–30 Sekunden)');try{const r=await api('/api/upload',f,{type:f.type||'application/pdf'});R={...r.review,purchaseId:null,how:'aus '+f.name+' ausgelesen (KI) – Mengen bitte prüfen'};say('Bitte Positionen prüfen.');renderReview()}catch(err){say('Auslesen fehlgeschlagen: '+err.message)}}
+$('file').addEventListener('change',e=>{upload(e.target.files[0]);e.target.value=''});
+const dz=$('drop');dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('hov')});dz.addEventListener('dragleave',()=>dz.classList.remove('hov'));
+dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('hov');upload(e.dataTransfer.files[0])});
+
+function renderRcpts(){$('rcpts').innerHTML='<thead><tr><th>Datum</th><th>Lieferant</th><th>Beleg</th><th>Art</th><th>Positionen</th><th></th></tr></thead><tbody>'+(S.receipts.length?S.receipts.map(r=>`<tr><td>${fmtD(r.date)}</td><td>${T(r.supplier)}</td><td>${T(r.ref)}${r.auto?' <span class="chip">automatisch</span>':''}</td><td>${r.kind==='price'?'<span class="chip">Preiskorrektur</span>':r.kind==='return'?'<span class="chip w">Rücksendung</span>':'<span class="chip ok">Rechnung</span>'}</td><td>${r.lines.length?r.lines.map(l=>{const a=art(l.articleId);return `${l.qty>0?'+':'−'}${fmtN(Math.abs(l.qty))} ${T(a?a.title:'(Artikel gelöscht)')}`}).join('<br>'):'<span class="sup">keine Bestandsänderung</span>'}</td><td><button class="l" data-del="${r.id}">Stornieren</button></td></tr>`).join(''):'<tr><td colspan="6">Noch nichts gebucht.</td></tr>')+'</tbody>'}
+$('rcpts').addEventListener('click',async e=>{const b=e.target.closest('[data-del]');if(!b)return;if(!confirm('Diese Buchung stornieren? Der Beleg kommt zurück in den Eingangskorb.'))return;try{await api('/api/receipt/cancel',{id:b.dataset.del});say('Buchung storniert.');await refresh()}catch(err){alertMsg(err)}});
+
+function renderMaps(){const opts=id=>`<option value="ignore"${id==='ignore'?' selected':''}>nicht ins Lager (ignorieren)</option>`+S.articles.map(a=>`<option value="${a.id}"${a.id===id?' selected':''}>${T(a.articleNumber)} · ${T(a.title)}</option>`).join('');
+ $('maps').innerHTML='<thead><tr><th>Lieferant</th><th>Lieferanten-Bezeichnung</th><th>Art.-Nr. / GTIN</th><th>Eigener Artikel</th><th class="num">Faktor</th><th></th></tr></thead><tbody>'+(S.maps.length?S.maps.map((m,i)=>`<tr><td>${T(m.supplier)}</td><td>${T(m.name)}</td><td>${T(m.artNo||'–')}${m.gtin?'<br><span class="sup">'+T(m.gtin)+'</span>':''}</td><td><select data-ma="${i}" aria-label="Eigener Artikel">${opts(m.articleId)}</select></td><td class="num">${m.articleId==='ignore'?'':`× <input type="number" min="0" step="any" value="${T(m.factor)}" data-mf="${i}" aria-label="Faktor">`}</td><td><button class="l" data-md="${i}">Löschen</button></td></tr>`).join(''):'<tr><td colspan="6">Noch keine Zuordnungen. Sie entstehen beim ersten Prüfen eines Wareneingangs.</td></tr>')+'</tbody>'}
+$('maps').addEventListener('change',async e=>{const t=e.target;try{if(t.dataset.mf!==undefined)await api('/api/map/update',{index:+t.dataset.mf,factor:+t.value});if(t.dataset.ma!==undefined)await api('/api/map/update',{index:+t.dataset.ma,articleId:t.value});await refresh()}catch(err){alertMsg(err)}});
+$('maps').addEventListener('click',async e=>{const b=e.target.closest('[data-md]');if(!b)return;if(!confirm('Zuordnung löschen?'))return;try{await api('/api/map/delete',{index:+b.dataset.md});await refresh()}catch(err){alertMsg(err)}});
+
+function renderStatus(){const c=S.config,f=S.lastFetch;
+ $('syncbox').innerHTML=`<p>${S.sync.running?`<span class="spin"></span>Läuft: ${T(S.sync.step)}`:f?`Zuletzt: ${fmtDT(f.at)}<br><span class="sup">${T(f.summary)}</span>`:'Noch kein Abruf.'}</p>
+ <div class="bar"><button class="p" id="fetchNow2"${S.sync.running||!c.lexware?' disabled':''}>Jetzt abrufen</button></div>
+ <p class="sup">Automatisch jeden Tag um ${T(c.abrufUhrzeit)} Uhr. Berücksichtigt werden alle Belege ab ${fmtD(c.startDatum)}. Der erste Abruf kann einige Minuten dauern, weil Lexware höchstens 2 Anfragen pro Sekunde erlaubt.</p>`;
+ const yn=v=>v?'<span class="chip ok">eingetragen</span>':'<span class="chip w">fehlt</span>';
+ $('setbox').innerHTML=`<table><tbody><tr><td>Lexware-API-Schlüssel</td><td>${yn(c.lexware)}</td></tr><tr><td>Claude-API-Schlüssel (PDF-Auslesung)</td><td>${yn(c.ki)}</td></tr><tr><td>Discord-Meldungen</td><td>${c.discord?'<span class="chip ok">an</span> <button class="l" id="dtest">Testnachricht senden</button>':'<span class="chip">aus</span>'}</td></tr></tbody></table>
+ <p class="sup">Schlüssel und Webhook-Adresse stehen nur in der Datei <code>konfiguration.json</code> auf diesem Server. Nach einer Änderung dort den Dienst neu starten (siehe Anleitung).</p>`;
+}
+$('v-status').addEventListener('click',async e=>{try{if(e.target.id==='fetchNow2'){await api('/api/sync',{});await refresh()}if(e.target.id==='dtest'){await api('/api/discord/test',{});say('Testnachricht gesendet.');alert('Testnachricht an Discord gesendet.')}}catch(err){alertMsg(err)}});
+
+const VIEWS=['bestand','eingang','ausgang','zuordnung','status'];
+function route(){const h=location.hash.slice(1),v=VIEWS.includes(h)?h:'bestand';for(const x of VIEWS)$('v-'+x).classList.toggle('on',x===v);for(const a of document.querySelectorAll('nav a'))a.toggleAttribute('aria-current',a.getAttribute('href')==='#'+v)}
+window.addEventListener('hashchange',route);
+// Während der Eingabe in einer Tabelle nicht neu zeichnen (sonst gehen Eingaben beim automatischen Aktualisieren verloren)
+const busy=id=>{const a=document.activeElement;return a&&a.closest&&a.closest('#'+id)&&/INPUT|SELECT/.test(a.tagName)};
+function renderAll(){renderBanners();renderKpis();if(!busy('stock'))renderStock();renderInbox();if(!busy('review'))renderReview();renderRcpts();renderInvs();if(!busy('maps'))renderMaps();renderStatus()}
+route();refresh();
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "lexwareApiKey": "HIER-DEN-LEXWARE-SCHLUESSEL-EINTRAGEN",
+  "anthropicApiKey": "HIER-DEN-CLAUDE-SCHLUESSEL-EINTRAGEN",
+  "discordWebhookUrl": "",
+  "port": 8095,
+  "abrufUhrzeit": "06:00",
+  "startDatum": "2026-01-01",
+  "kiModell": "claude-opus-5-5"
+}

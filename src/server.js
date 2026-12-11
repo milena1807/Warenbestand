@@ -1,0 +1,269 @@
+// Warenbestand-Dienst: Webserver für die Oberfläche + täglicher Abruf aus Lexware.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { loadConfig, configStatus, ROOT } from './config.js';
+import { Store } from './store.js';
+import { Lexware } from './lexware.js';
+import { Ki } from './ki.js';
+import { syncAll, readPurchase, notifyLow } from './sync.js';
+import { prepareReview, book, cancelReceipt, stock, addCorrection, SALE_COUNTS, today } from './bestand.js';
+import { discord } from './discord.js';
+
+export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
+  const store = new Store(cfg.datenOrdner);
+  const data = () => store.data;
+  const makeLex = deps.lex || (() => new Lexware({ apiKey: cfg.lexwareApiKey, baseUrl: cfg.lexwareBaseUrl }));
+  const makeKi = deps.ki || (() => new Ki({ apiKey: cfg.anthropicApiKey, model: cfg.kiModell, baseURL: cfg.anthropicBaseUrl || undefined }));
+  let sync = { running: false, step: '', startedAt: null };
+
+  async function runSync(trigger) {
+    if (sync.running) return false;
+    sync = { running: true, step: 'Start …', startedAt: new Date().toISOString() };
+    store.log(`Abruf gestartet (${trigger})`);
+    try {
+      await syncAll({ store, cfg, lex: makeLex(), ki: makeKi(), progress: (s) => (sync.step = s) });
+    } catch (e) {
+      store.log(`Abruf abgebrochen: ${e.message}`);
+      data().lastFetch = { at: new Date().toISOString(), ok: false, summary: `Abgebrochen: ${e.message}` };
+      store.save();
+      await discord(cfg.discordWebhookUrl, `⚠️ **Abruf aus Lexware fehlgeschlagen:** ${e.message}`, (m) => store.log(m));
+    } finally {
+      sync = { running: false, step: '', startedAt: null };
+    }
+    return true;
+  }
+
+  // Täglicher Abruf zur eingestellten Uhrzeit (Ortszeit des Servers); holt verpasste Läufe nach
+  function tick() {
+    const now = new Date();
+    const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const [h, m] = cfg.abrufUhrzeit.split(':');
+    const due = `${h.padStart(2, '0')}:${m}`;
+    if (hhmm >= due && data().lastAutoRun !== today() && !sync.running) {
+      data().lastAutoRun = today();
+      store.save();
+      runSync('täglich ' + cfg.abrufUhrzeit);
+    }
+  }
+
+  function state() {
+    const d = data();
+    const st = stock(d, cfg.startDatum);
+    const sales = Object.values(d.sales).filter((s) => s.date >= cfg.startDatum).sort((a, b) => (a.date < b.date ? 1 : -1));
+    const purchases = Object.values(d.purchases).sort((a, b) => (a.date < b.date ? 1 : -1));
+    return {
+      config: configStatus(cfg),
+      sync,
+      lastFetch: d.lastFetch,
+      settings: { autoBook: d.settings.autoBook, cnMode: d.settings.cnMode },
+      articles: st.map(({ mv, ...a }) => ({ ...a, mv })),
+      sales: sales.slice(0, 400),
+      salesTotal: sales.length,
+      salesCounted: sales.filter(SALE_COUNTS).length,
+      purchases: purchases.map((p) => ({ ...p, review: p.extract && p.status !== 'keineWare' ? prepareReview(p.extract, d.articles, d.maps) : null })),
+      receipts: d.receipts.slice().reverse(),
+      maps: d.maps,
+      corrections: d.corrections.slice().reverse(),
+    };
+  }
+
+  const routes = {
+    'GET /api/state': () => state(),
+    'POST /api/sync': () => {
+      if (!cfg.lexwareApiKey) throw httpError(400, 'Noch kein Lexware-Schlüssel eingetragen.');
+      if (sync.running) throw httpError(409, 'Ein Abruf läuft bereits.');
+      runSync('Knopf');
+      return { started: true };
+    },
+    'POST /api/settings': (b) => {
+      if (typeof b.autoBook === 'boolean') data().settings.autoBook = b.autoBook;
+      store.save();
+      return { ok: true };
+    },
+    'POST /api/min': async (b) => {
+      if (!data().articles.some((a) => a.id === b.articleId)) throw httpError(404, 'Artikel nicht gefunden.');
+      const v = Math.max(0, Number(b.min) || 0);
+      if (v) data().settings.mins[b.articleId] = v;
+      else delete data().settings.mins[b.articleId];
+      store.save();
+      await notifyLow({ store, cfg });
+      return { ok: true };
+    },
+    'POST /api/creditnote': (b) => {
+      if (!data().sales[b.id]) throw httpError(404, 'Gutschrift nicht gefunden.');
+      if (b.mode === 'price') data().settings.cnMode[b.id] = 'price';
+      else delete data().settings.cnMode[b.id];
+      store.save();
+      return { ok: true };
+    },
+    'POST /api/book': async (b) => {
+      if (b.purchaseId) {
+        const p = data().purchases[b.purchaseId];
+        if (!p) throw httpError(404, 'Beleg nicht gefunden.');
+        if (p.status === 'gebucht') throw httpError(409, 'Dieser Beleg ist schon gebucht.');
+      }
+      let res;
+      try {
+        res = book(data(), b);
+      } catch (e) {
+        throw httpError(400, e.message);
+      }
+      store.save();
+      store.log(`Gebucht: ${res.receipt.supplier} ${res.receipt.ref} (${res.receipt.kind}, ${res.receipt.lines.length} Pos., ${res.learned} Zuordnungen gelernt)`);
+      await notifyLow({ store, cfg });
+      return res;
+    },
+    'POST /api/receipt/cancel': (b) => {
+      const r = cancelReceipt(data(), b.id);
+      store.save();
+      store.log(`Storniert: ${r.supplier} ${r.ref}`);
+      return { ok: true };
+    },
+    'POST /api/purchase/status': (b) => {
+      const p = data().purchases[b.id];
+      if (!p) throw httpError(404, 'Beleg nicht gefunden.');
+      if (!['verworfen', 'neu', 'keineWare'].includes(b.status) || p.status === 'gebucht') throw httpError(400, 'Status nicht möglich.');
+      if (b.status === 'neu' && p.extract && p.extract.docType === 'keineWare') p.extract.docType = 'invoice';
+      p.status = b.status;
+      store.save();
+      return { ok: true };
+    },
+    'POST /api/purchase/retry': async (b) => {
+      const p = data().purchases[b.id];
+      if (!p) throw httpError(404, 'Beleg nicht gefunden.');
+      if (p.status === 'gebucht') throw httpError(409, 'Beleg ist schon gebucht.');
+      try {
+        await readPurchase({ p, lex: makeLex(), ki: makeKi(), data: data() });
+      } catch (e) {
+        p.status = 'fehler';
+        p.error = e.message;
+        store.save();
+        throw httpError(502, e.message);
+      }
+      store.save();
+      return { ok: true };
+    },
+    'POST /api/map/update': (b) => {
+      const m = data().maps[b.index];
+      if (!m) throw httpError(404, 'Zuordnung nicht gefunden.');
+      if (b.factor !== undefined) m.factor = Number(b.factor) > 0 ? Number(b.factor) : 1;
+      if (b.articleId !== undefined) {
+        if (b.articleId !== 'ignore' && !data().articles.some((a) => a.id === b.articleId)) throw httpError(400, 'Unbekannter Artikel.');
+        m.articleId = b.articleId;
+      }
+      store.save();
+      return { ok: true };
+    },
+    'POST /api/map/delete': (b) => {
+      if (!data().maps[b.index]) throw httpError(404, 'Zuordnung nicht gefunden.');
+      data().maps.splice(b.index, 1);
+      store.save();
+      return { ok: true };
+    },
+    'POST /api/correction': async (b) => {
+      let c;
+      try {
+        c = addCorrection(data(), cfg.startDatum, b);
+      } catch (e) {
+        throw httpError(400, e.message);
+      }
+      store.save();
+      store.log(`Zählung: Artikel ${c.articleId} gezählt ${c.counted} (Korrektur ${c.qty})`);
+      await notifyLow({ store, cfg });
+      return c;
+    },
+    'POST /api/correction/delete': (b) => {
+      data().corrections = data().corrections.filter((c) => c.id !== b.id);
+      store.save();
+      return { ok: true };
+    },
+    'POST /api/discord/test': async () => {
+      if (!cfg.discordWebhookUrl) throw httpError(400, 'Noch keine Discord-Webhook-Adresse eingetragen.');
+      const ok = await discord(cfg.discordWebhookUrl, '👋 Testnachricht vom Warenbestand-Dienst.', (m) => store.log(m));
+      if (!ok) throw httpError(502, 'Discord hat die Nachricht nicht angenommen. Webhook-Adresse prüfen.');
+      return { ok: true };
+    },
+  };
+
+  async function uploadPdf(req) {
+    const buf = await readBody(req, 30 * 1024 * 1024);
+    const ex = await makeKi().extract({ buffer: buf, contentType: req.headers['content-type'], articles: data().articles, fallbackDate: today() });
+    store.log(`PDF hochgeladen und ausgelesen: ${ex.supplier} ${ex.invoiceNumber}`);
+    return { extract: ex, review: prepareReview(ex, data().articles, data().maps) };
+  }
+
+  const indexHtml = () => fs.readFileSync(path.join(ROOT, 'public', 'index.html'));
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      // Nur vom Server selbst erreichbar; Schutz gegen fremde Webseiten im selben Browser
+      const host = String(req.headers.host || '').replace(/:\d+$/, '');
+      if (!['localhost', '127.0.0.1', '[::1]'].includes(host)) return send(res, 403, { error: 'Nur lokal erreichbar.' });
+      const url = new URL(req.url, 'http://localhost');
+      if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' });
+        return res.end(indexHtml());
+      }
+      if (req.method === 'POST' && req.headers['x-warenbestand'] !== '1') return send(res, 403, { error: 'Anfrage abgelehnt.' });
+      if (req.method === 'POST' && url.pathname === '/api/upload') return send(res, 200, await uploadPdf(req));
+      const fn = routes[`${req.method} ${url.pathname}`];
+      if (!fn) return send(res, 404, { error: 'Nicht gefunden.' });
+      const body = req.method === 'POST' ? JSON.parse((await readBody(req, 2 * 1024 * 1024)).toString('utf8') || '{}') : {};
+      send(res, 200, await fn(body));
+    } catch (e) {
+      if (!e.status) store.log(`Fehler: ${e.stack || e.message}`);
+      send(res, e.status || 500, { error: e.message || 'Unbekannter Fehler' });
+    }
+  });
+
+  return { server, store, runSync, tick, state, cfg };
+}
+
+function httpError(status, message) {
+  const e = new Error(message);
+  e.status = status;
+  return e;
+}
+
+function send(res, status, obj) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(obj));
+}
+
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let n = 0;
+    req.on('data', (c) => {
+      n += c.length;
+      if (n > limit) {
+        reject(httpError(413, 'Datei zu groß.'));
+        req.destroy();
+      } else chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+// Direkt gestartet: Dienst laufen lassen
+if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
+  let app;
+  try {
+    app = createApp();
+  } catch (e) {
+    console.error('Start fehlgeschlagen:', e.message);
+    process.exit(1);
+  }
+  const { server, store, tick, cfg } = app;
+  process.on('uncaughtException', (e) => store.log(`Unerwarteter Fehler: ${e.stack || e.message}`));
+  process.on('unhandledRejection', (e) => store.log(`Unerwarteter Fehler: ${e?.stack || e}`));
+  server.listen(cfg.port, cfg.host, () => {
+    store.log(`Warenbestand läuft: http://localhost:${cfg.port}  (Abruf täglich ${cfg.abrufUhrzeit}; Lexware-Schlüssel ${cfg.lexwareApiKey ? 'vorhanden' : 'FEHLT'}, KI-Schlüssel ${cfg.anthropicApiKey ? 'vorhanden' : 'FEHLT'}, Discord ${cfg.discordWebhookUrl ? 'an' : 'aus'})`);
+  });
+  if (cfg.lexwareApiKey) setTimeout(tick, 5000);
+  setInterval(() => cfg.lexwareApiKey && tick(), 60_000);
+}
+

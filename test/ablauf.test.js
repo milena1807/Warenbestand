@@ -1,0 +1,225 @@
+// Gesamtablauf mit nachgebauter Lexware-Schnittstelle und nachgebauter Claude-API (keine echten Schlüssel nötig).
+process.env.NODE_ENV = 'test';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createApp } from '../src/server.js';
+import { Ki } from '../src/ki.js';
+import { Lexware } from '../src/lexware.js';
+
+const A = { ol: 'art-ol', ba: 'art-ba', es: 'art-es' };
+const ARTICLES = [
+  { id: A.ol, articleNumber: 'OL-500', title: 'Olivenöl 500 ml', unitName: 'Flasche', gtin: '', type: 'PRODUCT' },
+  { id: A.ba, articleNumber: 'BA-250', title: 'Balsamico 250 ml', unitName: 'Flasche', gtin: '4000000000001', type: 'PRODUCT' },
+  { id: A.es, articleNumber: 'ES-1K', title: 'Espresso 1 kg', unitName: 'Beutel', gtin: '', type: 'PRODUCT' },
+];
+const li = (id, q) => ({ id, type: 'material', name: 'x', quantity: q, unitName: 'Stk' });
+const SALES = {
+  inv1: { voucherType: 'invoice', voucherStatus: 'paid', voucherNumber: 'RE-1', voucherDate: '2026-02-01T00:00:00.000+01:00', lineItems: [li(A.ol, 10), li(A.ba, 2), { type: 'custom', name: 'Versand', quantity: 1 }] },
+  inv2: { voucherType: 'invoice', voucherStatus: 'draft', voucherNumber: '', voucherDate: '2026-03-01T00:00:00.000+01:00', lineItems: [li(A.ol, 99)] },
+  inv3: { voucherType: 'invoice', voucherStatus: 'voided', voucherNumber: 'RE-3', voucherDate: '2026-03-02T00:00:00.000+01:00', lineItems: [li(A.ol, 99)] },
+  cn1: { voucherType: 'creditnote', voucherStatus: 'open', voucherNumber: 'GS-1', voucherDate: '2026-03-05T00:00:00.000+01:00', lineItems: [li(A.ol, 1)] },
+};
+const PURCHASES = {
+  p1: { voucherType: 'purchaseinvoice', voucherStatus: 'open', voucherNumber: 'ER-1', contactName: 'Oliva GmbH', voucherDate: '2026-02-10T00:00:00.000+01:00', files: ['f1'] },
+  p2: { voucherType: 'purchaseinvoice', voucherStatus: 'unchecked', voucherNumber: 'T-9', contactName: 'Telekom', voucherDate: '2026-02-11T00:00:00.000+01:00', files: ['f2'] },
+  p3: { voucherType: 'purchaseinvoice', voucherStatus: 'open', voucherNumber: '', contactName: 'Oliva GmbH', voucherDate: '2026-02-12T00:00:00.000+01:00', files: [] },
+};
+const EXTRACTS = {
+  f1: { docType: 'invoice', supplier: 'Oliva GmbH', invoiceNumber: 'ER-1', date: '2026-02-10', lines: [
+    { artNo: 'OVX-12', gtin: '', name: 'Olio 0,5 L Karton 12', quantity: 3, unit: 'Karton', factor: 12, suggestedArticleNumber: 'OL-500' },
+    { artNo: '', gtin: '4000000000001', name: 'Aceto Balsamico', quantity: 6, unit: 'Fl', factor: 1, suggestedArticleNumber: '' },
+    { artNo: '', gtin: '', name: 'Transportpauschale', quantity: 1, unit: 'pausch', factor: 1, suggestedArticleNumber: '' },
+  ] },
+  f2: { docType: 'keineWare', supplier: 'Telekom', invoiceNumber: 'T-9', date: '2026-02-11', lines: [] },
+  f4: { docType: 'invoice', supplier: 'Oliva GmbH', invoiceNumber: 'ER-2', date: '2026-04-01', lines: [
+    { artNo: 'OVX-12', gtin: '', name: 'Olio 0,5 L Karton 12', quantity: 1, unit: 'Karton', factor: 12, suggestedArticleNumber: '' },
+    { artNo: '', gtin: '', name: 'Fracht', quantity: 1, unit: '', factor: 1, suggestedArticleNumber: '' },
+  ] },
+};
+
+function lexwareMock() {
+  let hits = 0;
+  const srv = http.createServer((req, res) => {
+    hits++;
+    const u = new URL(req.url, 'http://x');
+    if (req.headers.authorization !== 'Bearer test-key') { res.writeHead(401); return res.end(); }
+    const json = (o) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
+    if (u.pathname === '/v1/articles') return json({ content: ARTICLES, totalPages: 1, last: true });
+    if (u.pathname === '/v1/voucherlist') {
+      const types = u.searchParams.get('voucherType').split(',');
+      assert.equal(u.searchParams.get('voucherStatus'), 'any');
+      const src = { ...SALES, ...PURCHASES };
+      const content = Object.entries(src).filter(([, v]) => types.includes(v.voucherType)).map(([id, v]) => ({ id, voucherType: v.voucherType, voucherStatus: v.voucherStatus, voucherNumber: v.voucherNumber, voucherDate: v.voucherDate, updatedDate: v.updatedDate || '2026-01-01', contactName: v.contactName || 'Kunde', totalAmount: 1 }));
+      return json({ content, totalPages: 1, last: true });
+    }
+    let m;
+    if ((m = u.pathname.match(/^\/v1\/(invoices|credit-notes)\/(.+)$/))) return json(SALES[m[2]]);
+    if ((m = u.pathname.match(/^\/v1\/vouchers\/(.+)$/))) return json(PURCHASES[m[1]]);
+    if ((m = u.pathname.match(/^\/v1\/files\/(.+)$/))) { res.writeHead(200, { 'Content-Type': 'application/pdf' }); return res.end('%PDF-1.4 ' + m[1]); }
+    res.writeHead(404); res.end();
+  });
+  return new Promise((r) => srv.listen(0, '127.0.0.1', () => r({ srv, url: `http://127.0.0.1:${srv.address().port}`, hits: () => hits })));
+}
+
+const fakeKi = { extract: async ({ buffer }) => {
+  const id = buffer.toString().split(' ')[1];
+  if (!EXTRACTS[id]) throw new Error('unbekannt');
+  return JSON.parse(JSON.stringify(EXTRACTS[id]));
+} };
+
+async function setup() {
+  const lx = await lexwareMock();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-'));
+  const cfg = { lexwareApiKey: 'test-key', anthropicApiKey: 'x', discordWebhookUrl: '', port: 0, host: '127.0.0.1', abrufUhrzeit: '06:00', startDatum: '2026-01-01', datenOrdner: dir, maxKiProAbruf: 400 };
+  const app = createApp({ cfg, deps: { lex: () => new Lexware({ apiKey: 'test-key', baseUrl: lx.url, minIntervalMs: 0 }), ki: () => fakeKi } });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://localhost:${app.server.address().port}`;
+  const call = async (p, body) => {
+    const res = await fetch(base + p, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Warenbestand': '1' }, body: JSON.stringify(body) });
+    const j = await res.json();
+    if (!res.ok) throw Object.assign(new Error(j.error), { status: res.status });
+    return j;
+  };
+  const close = () => { app.server.close(); lx.srv.close(); };
+  return { app, call, close, base, lx, dir };
+}
+const qty = (st, id) => st.articles.find((a) => a.id === id).qty;
+
+test('Abruf, Prüfen, Buchen, Lernen, automatisch buchen, Stornieren, Zählung', async () => {
+  const t = await setup();
+  try {
+    await t.app.runSync('test');
+    let st = await t.call('/api/state');
+    assert.equal(st.articles.length, 3);
+    assert.ok(st.lastFetch.ok === false, 'p3 ohne PDF ergibt einen Fehler');
+    // Abgang: nur RE-1 (Entwurf und storniert zählen nicht), Gutschrift +1 als Rückware
+    assert.equal(qty(st, A.ol), -10 + 1);
+    assert.equal(qty(st, A.ba), -2);
+
+    // Gutschrift auf Preiskorrektur umstellen
+    await t.call('/api/creditnote', { id: 'cn1', mode: 'price' });
+    st = await t.call('/api/state');
+    assert.equal(qty(st, A.ol), -10);
+
+    const p1 = st.purchases.find((p) => p.id === 'p1');
+    const p2 = st.purchases.find((p) => p.id === 'p2');
+    const p3 = st.purchases.find((p) => p.id === 'p3');
+    assert.equal(p2.status, 'keineWare');
+    assert.equal(p3.status, 'fehler');
+    assert.equal(p1.status, 'neu');
+    const rv = p1.review;
+    assert.equal(rv.lines[0].articleId, A.ol); // KI-Vorschlag
+    assert.equal(rv.lines[0].state, 'suggest');
+    assert.equal(rv.lines[1].articleId, A.ba); // über GTIN
+    assert.equal(rv.lines[2].state, 'cost');
+
+    const r = await t.call('/api/book', { ...rv, purchaseId: 'p1' });
+    assert.equal(r.learned, 2);
+    st = await t.call('/api/state');
+    assert.equal(qty(st, A.ol), -10 + 36);
+    assert.equal(qty(st, A.ba), -2 + 6);
+    assert.equal(st.purchases.find((p) => p.id === 'p1').status, 'gebucht');
+    await assert.rejects(t.call('/api/book', { ...rv, purchaseId: 'p1' }), /schon gebucht/);
+
+    // Neue Rechnung, alles bekannt, automatisch buchen an
+    await t.call('/api/settings', { autoBook: true });
+    PURCHASES.p4 = { voucherType: 'purchaseinvoice', voucherStatus: 'open', voucherNumber: 'ER-2', contactName: 'Oliva GmbH', voucherDate: '2026-04-01T00:00:00.000+01:00', files: ['f4'] };
+    await t.app.runSync('test');
+    st = await t.call('/api/state');
+    assert.equal(st.purchases.find((p) => p.id === 'p4').status, 'gebucht');
+    assert.equal(qty(st, A.ol), -10 + 36 + 12);
+    assert.ok(st.receipts[0].auto);
+
+    // Stornieren -> Beleg wieder im Eingangskorb
+    await t.call('/api/receipt/cancel', { id: st.receipts[0].id });
+    st = await t.call('/api/state');
+    assert.equal(st.purchases.find((p) => p.id === 'p4').status, 'neu');
+    assert.equal(qty(st, A.ol), 26);
+
+    // Mindestbestand und Zählung
+    await t.call('/api/min', { articleId: A.ba, min: 5 });
+    st = await t.call('/api/state');
+    assert.equal(st.articles.find((a) => a.id === A.ba).low, true);
+    await t.call('/api/correction', { articleId: A.ol, counted: 40, date: '2026-12-11' });
+    st = await t.call('/api/state');
+    assert.equal(qty(st, A.ol), 40);
+
+    // Bereits verarbeitete Belege werden nicht erneut ausgelesen; Fehlerbeleg wird erneut versucht
+    PURCHASES.p3.files = ['f4'];
+    await t.app.runSync('test');
+    st = await t.call('/api/state');
+    assert.equal(st.purchases.find((p) => p.id === 'p3').status, 'gebucht'); // jetzt ausgelesen und automatisch gebucht
+
+    // Daten liegen in daten.json, Sicherung vorhanden
+    assert.ok(fs.existsSync(path.join(t.dir, 'daten.json')));
+    assert.equal(fs.readdirSync(path.join(t.dir, 'sicherung')).length, 1);
+  } finally {
+    delete PURCHASES.p4;
+    PURCHASES.p3.files = [];
+    t.close();
+  }
+});
+
+test('Schutz: nur localhost, POST nur mit Kopfzeile', async () => {
+  const t = await setup();
+  try {
+    const port = t.app.server.address().port;
+    let res = await fetch(`http://127.0.0.1:${port}/api/sync`, { method: 'POST' });
+    assert.equal(res.status, 403);
+    res = await new Promise((r) => http.get({ host: '127.0.0.1', port, path: '/api/state', headers: { Host: 'boese.example' } }, r));
+    assert.equal(res.statusCode, 403);
+    res = await fetch(`${t.base}/`);
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /Warenbestand/);
+    // Schlüssel tauchen in der Oberfläche nie auf
+    const st = await t.call('/api/state');
+    assert.ok(!JSON.stringify(st).includes('test-key'));
+  } finally {
+    t.close();
+  }
+});
+
+test('Lexware: falscher Schlüssel ergibt verständliche Meldung', async () => {
+  const lx = await lexwareMock();
+  try {
+    const l = new Lexware({ apiKey: 'falsch', baseUrl: lx.url, minIntervalMs: 0 });
+    await assert.rejects(l.articles(), /lehnt den API-Schlüssel ab/);
+  } finally {
+    lx.srv.close();
+  }
+});
+
+test('KI: Anfrage an die Claude-API hat PDF-Block, Schema und Fallback', async () => {
+  let seen;
+  const srv = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => (b += c));
+    req.on('end', () => {
+      seen = { url: req.url, headers: req.headers, body: JSON.parse(b) };
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-opus-5-5', stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 },
+        content: [{ type: 'text', text: JSON.stringify({ docType: 'invoice', supplier: 'X', invoiceNumber: '1', date: 'kaputt', lines: [{ artNo: '', gtin: '40-00', name: 'A', quantity: '2', unit: 'St', factor: 0, suggestedArticleNumber: '' }] }) }] }));
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    const ki = new Ki({ apiKey: 'sk-test', baseURL: `http://127.0.0.1:${srv.address().port}` });
+    const ex = await ki.extract({ buffer: Buffer.from('%PDF-1.4 test'), contentType: 'application/pdf', articles: ARTICLES, fallbackDate: '2026-05-05' });
+    assert.equal(seen.body.model, 'claude-opus-5-5');
+    assert.equal(seen.body.fallbacks, 'default');
+    assert.match(seen.headers['anthropic-beta'], /server-side-fallback-2026-07-01/);
+    assert.equal(seen.body.output_config.format.type, 'json_schema');
+    assert.equal(seen.body.messages[0].content[0].type, 'document');
+    assert.match(seen.body.messages[0].content[1].text, /OL-500: Olivenöl 500 ml/);
+    assert.equal(ex.date, '2026-05-05');
+    assert.equal(ex.lines[0].quantity, 2);
+    assert.equal(ex.lines[0].factor, 1);
+    assert.equal(ex.lines[0].gtin, '4000');
+  } finally {
+    srv.close();
+  }
+});

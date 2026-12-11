@@ -1,0 +1,16 @@
+{
+  "name": "warenbestand",
+  "version": "1.0.0",
+  "description": "Warenbestand aus Lexware Office: Abgänge aus Rechnungen, Zugänge aus Lieferanten-PDFs (KI-Auslesung)",
+  "private": true,
+  "type": "module",
+  "main": "src/server.js",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0"
+  }
+}

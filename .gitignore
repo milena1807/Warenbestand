@@ -1,0 +1,7 @@
+node_modules/
+# Geheime Schlüssel – niemals ins Repository
+konfiguration.json
+.env
+# Daten (Bestand, Zuordnungen, Sicherungen, Protokoll)
+daten/
+*.log

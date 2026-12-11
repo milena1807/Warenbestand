@@ -1,0 +1,153 @@
+// Abruf aus Lexware: Artikel, Ausgangsrechnungen/Gutschriften (Abgang) und
+// Eingangsbelege (PDF -> KI-Auslesung -> Eingangskorb oder automatisch buchen).
+import { prepareReview, allKnown, book, stock, today } from './bestand.js';
+import { discord } from './discord.js';
+
+const day = (s) => String(s || '').slice(0, 10);
+
+export async function syncAll({ store, cfg, lex, ki, progress = () => {} }) {
+  const data = store.data;
+  const log = (m) => store.log(m);
+  const sum = { articles: 0, sales: 0, salesUpdated: 0, purchasesNew: 0, review: [], autoBooked: [], noGoods: 0, errors: [] };
+
+  progress('Artikel werden geladen …');
+  const arts = await lex.articles();
+  data.articles = arts.map((a) => ({ id: a.id, articleNumber: a.articleNumber || '', title: a.title || '', unitName: a.unitName || '', gtin: a.gtin || '' }));
+  data.articles.sort((a, b) => a.articleNumber.localeCompare(b.articleNumber, 'de', { numeric: true }));
+  sum.articles = data.articles.length;
+  store.save();
+
+  progress('Ausgangsrechnungen werden geladen …');
+  const salesList = await lex.voucherlist('invoice,creditnote', cfg.startDatum);
+  sum.sales = salesList.length;
+  let i = 0;
+  for (const v of salesList) {
+    i++;
+    const known = data.sales[v.id];
+    const entry = { id: v.id, kind: v.voucherType, voucherNumber: v.voucherNumber || '', date: day(v.voucherDate), status: v.voucherStatus, contactName: v.contactName || '', updatedDate: v.updatedDate };
+    if (known && known.updatedDate === v.updatedDate && known.lineItems) continue;
+    if (v.voucherStatus === 'draft' || v.voucherStatus === 'voided') {
+      data.sales[v.id] = { ...entry, lineItems: known?.lineItems || null };
+      continue;
+    }
+    progress(`Beleg ${i} von ${salesList.length}: ${v.voucherNumber || ''}`);
+    const d = v.voucherType === 'creditnote' ? await lex.creditNote(v.id) : await lex.invoice(v.id);
+    data.sales[v.id] = {
+      ...entry,
+      lineItems: (d.lineItems || []).map((l) => ({ id: l.id || null, type: l.type, name: l.name || '', quantity: Number(l.quantity) || 0, unitName: l.unitName || '' })),
+    };
+    sum.salesUpdated++;
+    if (sum.salesUpdated % 20 === 0) store.save();
+  }
+  store.save();
+
+  progress('Eingangsbelege werden geladen …');
+  const purList = await lex.voucherlist('purchaseinvoice,purchasecreditnote', cfg.startDatum);
+  let kiCount = 0;
+  for (const v of purList) {
+    const known = data.purchases[v.id];
+    if (known && known.status !== 'fehler') continue; // schon bearbeitet
+    if (v.voucherStatus === 'voided') continue;
+    if (kiCount >= cfg.maxKiProAbruf) {
+      sum.errors.push(`Mehr als ${cfg.maxKiProAbruf} neue Eingangsbelege – Rest beim nächsten Abruf.`);
+      break;
+    }
+    const p = {
+      id: v.id,
+      kind: v.voucherType,
+      voucherNumber: v.voucherNumber || '',
+      date: day(v.voucherDate),
+      contactName: v.contactName || '',
+      total: v.totalAmount ?? null,
+      fetchedAt: new Date().toISOString(),
+      status: 'neu',
+      extract: null,
+      error: null,
+    };
+    data.purchases[v.id] = p;
+    progress(`Eingangsbeleg ${v.voucherNumber || v.contactName || ''} wird ausgelesen …`);
+    try {
+      await readPurchase({ p, lex, ki, data });
+      kiCount++;
+    } catch (e) {
+      p.status = 'fehler';
+      p.error = e.message;
+      sum.errors.push(`${p.contactName || 'Beleg'} ${p.voucherNumber}: ${e.message}`);
+      log(`Fehler beim Auslesen ${p.id}: ${e.message}`);
+      store.save();
+      continue;
+    }
+    if (!known) sum.purchasesNew++;
+    if (p.status === 'keineWare') {
+      sum.noGoods++;
+    } else if (data.settings.autoBook && p.extract.docType === 'invoice') {
+      const review = prepareReview(p.extract, data.articles, data.maps);
+      if (allKnown(review) && review.lines.some((l) => l.articleId !== 'ignore')) {
+        const { receipt } = book(data, { ...review, purchaseId: p.id }, { auto: true });
+        sum.autoBooked.push({ p, receipt });
+      } else sum.review.push(p);
+    } else sum.review.push(p);
+    store.save();
+  }
+
+  data.lastFetch = { at: new Date().toISOString(), ok: sum.errors.length === 0, summary: summaryText(sum), lexwareRequests: lex.requests };
+  store.save();
+  log(`Abruf fertig: ${data.lastFetch.summary}`);
+  await notify({ store, cfg, sum });
+  return sum;
+}
+
+export async function readPurchase({ p, lex, ki, data }) {
+  const v = await lex.voucher(p.id);
+  const files = Array.isArray(v.files) ? v.files : [];
+  if (!p.contactName && v.contactName) p.contactName = v.contactName;
+  if (!files.length) throw new Error('Kein PDF am Beleg in Lexware.');
+  const fileId = typeof files[0] === 'string' ? files[0] : files[0]?.id || files[0]?.documentFileId;
+  const f = await lex.file(fileId);
+  const ex = await ki.extract({ buffer: f.buffer, contentType: f.contentType, articles: data.articles, fallbackDate: p.date || today() });
+  if (p.kind === 'purchasecreditnote' && ex.docType === 'invoice') ex.docType = 'creditnote';
+  if (!ex.supplier || ex.supplier === 'Unbekannter Lieferant') ex.supplier = p.contactName || ex.supplier;
+  if (!ex.invoiceNumber) ex.invoiceNumber = p.voucherNumber;
+  p.extract = ex;
+  p.error = null;
+  p.status = ex.docType === 'keineWare' || !ex.lines.length ? 'keineWare' : 'neu';
+}
+
+function summaryText(sum) {
+  const parts = [`${sum.articles} Artikel`, `${sum.sales} Ausgangsbelege (${sum.salesUpdated} neu/geändert)`, `${sum.purchasesNew} neue Eingangsbelege`];
+  if (sum.autoBooked.length) parts.push(`${sum.autoBooked.length} automatisch gebucht`);
+  if (sum.review.length) parts.push(`${sum.review.length} zu prüfen`);
+  if (sum.noGoods) parts.push(`${sum.noGoods} ohne Ware`);
+  if (sum.errors.length) parts.push(`${sum.errors.length} Fehler`);
+  return parts.join(', ');
+}
+
+export async function notify({ store, cfg, sum }) {
+  const url = cfg.discordWebhookUrl;
+  const data = store.data;
+  const log = (m) => store.log(m);
+  if (sum?.review?.length) {
+    await discord(url, `📥 **${sum.review.length} neue${sum.review.length === 1 ? 'r' : ''} Wareneingang zu prüfen**\n` + sum.review.map((p) => `• ${p.extract?.supplier || p.contactName} ${p.extract?.invoiceNumber || p.voucherNumber}`).join('\n'), log);
+  }
+  if (sum?.autoBooked?.length) {
+    await discord(url, `✅ **Automatisch gebucht**\n` + sum.autoBooked.map(({ receipt: r }) => `• ${r.supplier} ${r.ref}: ${r.lines.length} Position${r.lines.length === 1 ? '' : 'en'}`).join('\n'), log);
+  }
+  if (sum?.errors?.length) {
+    await discord(url, `⚠️ **Probleme beim Abruf**\n` + sum.errors.slice(0, 10).map((e) => `• ${e}`).join('\n'), log);
+  }
+  await notifyLow({ store, cfg });
+}
+
+// Mindestbestand: jede Unterschreitung nur einmal melden, bis der Bestand wieder darüber liegt
+export async function notifyLow({ store, cfg }) {
+  const data = store.data;
+  const st = stock(data, cfg.startDatum);
+  const lowIds = new Set(st.filter((a) => a.low).map((a) => a.id));
+  const before = new Set(data.settings.lowNotified || []);
+  const fresh = st.filter((a) => lowIds.has(a.id) && !before.has(a.id));
+  data.settings.lowNotified = [...lowIds];
+  store.save();
+  if (fresh.length)
+    await discord(cfg.discordWebhookUrl, `🔻 **Mindestbestand erreicht**\n` + fresh.map((a) => `• ${a.articleNumber} ${a.title}: ${a.qty} ${a.unitName} (min. ${a.min})`).join('\n'), (m) => store.log(m));
+  return fresh;
+}
