@@ -49,7 +49,7 @@ export function prepareReview(extract, articles, maps) {
     if (m) return { ...l, articleId: m.articleId, factor: m.factor, state: 'auto', remember: false };
     if (isCost(l.name)) return { ...l, articleId: 'ignore', state: 'cost', remember: false };
     const g = l.gtin && articles.find((a) => a.gtin && a.gtin === l.gtin);
-    const s = g || (l.suggestedArticleNumber && byNo.get(nz(l.suggestedArticleNumber)));
+    const s = g || (l.suggestedArticleNumber && byNo.get(nz(l.suggestedArticleNumber))) || bestArticle(articles, l.name, 0.6)?.article;
     return {
       ...l,
       articleId: s ? s.id : '',
