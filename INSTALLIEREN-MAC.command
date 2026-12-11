@@ -30,9 +30,9 @@ starten() {
   local p; p="$(port)"
   for _ in $(seq 1 20); do
     sleep 1
-    if curl -fs "http://localhost:$p/api/state" >/dev/null 2>&1; then
+    if curl -fs "http://127.0.0.1:$p/api/state" >/dev/null 2>&1; then
       gruen "Der Dienst läuft: http://localhost:$p"
-      open "http://localhost:$p/"
+      open "http://127.0.0.1:$p/"
       return 0
     fi
   done
@@ -133,7 +133,7 @@ P="$(port)"
 cat > "$HOME/Desktop/Warenbestand.webloc" <<WEBLOCEOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>URL</key><string>http://localhost:$P/</string></dict></plist>
+<plist version="1.0"><dict><key>URL</key><string>http://127.0.0.1:$P/</string></dict></plist>
 WEBLOCEOF
 gruen "Autostart eingerichtet: Der Dienst startet bei jeder Anmeldung am Mac von selbst."
 gruen "Auf dem Schreibtisch liegt die Verknüpfung „Warenbestand“."

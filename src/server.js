@@ -281,6 +281,12 @@ export async function main() {
     const v = updater.current();
     store.log(`Warenbestand läuft: http://localhost:${cfg.port}  (Version ${v?.sha ? v.sha.slice(0, 7) : 'unbekannt'}; Abruf täglich ${cfg.abrufUhrzeit}; Lexware-Schlüssel ${cfg.lexwareApiKey ? 'vorhanden' : 'FEHLT'}, KI-Schlüssel ${cfg.anthropicApiKey ? 'vorhanden' : 'FEHLT'}, Discord ${cfg.discordWebhookUrl ? 'an' : 'aus'}, Updates ${cfg.githubToken && cfg.autoUpdate !== false ? 'an' : 'aus'})`);
   });
+  // „localhost“ ist bei manchen Browsern (z. B. Safari) die IPv6-Adresse ::1 – dort zusätzlich lauschen
+  if (cfg.host === '127.0.0.1') {
+    const v6 = http.createServer((req, res) => server.emit('request', req, res));
+    v6.on('error', (e) => store.log(`Hinweis: IPv6-localhost nicht verfügbar (${e.code || e.message})`));
+    v6.listen(cfg.port, '::1');
+  }
   if (cfg.lexwareApiKey) setTimeout(tick, 5000);
   setInterval(() => cfg.lexwareApiKey && tick(), 60_000);
 }
