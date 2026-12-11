@@ -287,6 +287,8 @@ export async function main() {
     v6.on('error', (e) => store.log(`Hinweis: IPv6-localhost nicht verfügbar (${e.code || e.message})`));
     v6.listen(cfg.port, '::1');
   }
+  // Ist der letzte Abruf fehlgeschlagen (z. B. falscher Schlüssel, inzwischen korrigiert), nach dem Start erneut versuchen
+  if (!store.data.lastFetch || store.data.lastFetch.ok === false) store.data.lastAutoRun = null;
   if (cfg.lexwareApiKey) setTimeout(tick, 5000);
   setInterval(() => cfg.lexwareApiKey && tick(), 60_000);
 }

@@ -8,6 +8,7 @@
 #   ./INSTALLIEREN-MAC.command entfernen  Autostart entfernen (Daten bleiben)
 set -u
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+NODE_BIN="$(command -v node || echo node)"
 cd "$(dirname "$0")" || exit 1
 ORDNER="$(pwd)"
 LABEL="de.warenbestand.dienst"
@@ -22,22 +23,36 @@ ende() { echo; read -r -p "Zum Schließen Enter drücken " _; exit "${1:-0}"; }
 
 port() { node -e "try{console.log(JSON.parse(require('fs').readFileSync('$KONFIG','utf8')).port||8095)}catch{console.log(8095)}" 2>/dev/null || echo 8095; }
 
-stoppen() { launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true; }
+stoppen() {
+  launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
+  for _ in $(seq 1 10); do launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || break; sleep 1; done
+}
 
 starten() {
   stoppen
-  launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null || launchctl load -w "$PLIST"
+  local fehler
+  if ! fehler="$(launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>&1)"; then
+    rot "launchctl meldet: $fehler"
+    launchctl load -w "$PLIST" 2>&1 || true
+  fi
   local p; p="$(port)"
-  for _ in $(seq 1 20); do
+  for _ in $(seq 1 30); do
     sleep 1
     if curl -fs "http://127.0.0.1:$p/api/state" >/dev/null 2>&1; then
-      gruen "Der Dienst läuft: http://localhost:$p"
+      gruen "Der Dienst läuft: http://127.0.0.1:$p"
       open "http://127.0.0.1:$p/"
       return 0
     fi
   done
-  rot "Der Dienst antwortet noch nicht. Letzte Meldungen:"
-  tail -n 15 "$ORDNER/daten/konsole.log" 2>/dev/null
+  rot "Der Dienst antwortet noch nicht."
+  echo "Zustand des Autostarts:"
+  launchctl print "gui/$(id -u)/$LABEL" 2>&1 | grep -E "state =|last exit|runs =|program =" | sed 's/^/   /'
+  if [ -s "$ORDNER/daten/konsole.log" ]; then
+    echo "Letzte Meldungen:"; tail -n 15 "$ORDNER/daten/konsole.log"
+  else
+    echo "Probestart direkt im Terminal (10 Sekunden):"
+    ( cd "$ORDNER" && "$NODE_BIN" "$ORDNER/src/start.js" 2>&1 & pid=$!; sleep 10; kill $pid 2>/dev/null ) | head -n 20
+  fi
   return 1
 }
 
@@ -95,6 +110,7 @@ if [ "$VERSION" -lt 22 ]; then
   fi
 fi
 export PATH="$(dirname "$NODE"):$PATH"
+NODE_BIN="$NODE"
 gruen "Node.js $("$NODE" -v) gefunden."
 
 blau "2/4  Benötigte Bausteine laden …"

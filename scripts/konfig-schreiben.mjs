@@ -6,7 +6,9 @@ let cfg = {};
 try { cfg = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, '')); } catch {}
 const base = JSON.parse(fs.readFileSync(new URL('../konfiguration.beispiel.json', import.meta.url), 'utf8'));
 cfg = { ...base, ...cfg };
-const set = (k, env) => { const v = (process.env[env] || '').trim(); if (v) cfg[k] = v; };
+// Eingefügter Text kann Steuerzeichen des Terminals enthalten (z. B. Klammern beim Einfügen) – entfernen
+const clean = (v) => String(v || '').replace(/\x1b\[20[01]~/g, '').replace(/[\x00-\x1f\x7f]/g, '').trim();
+const set = (k, env) => { const v = clean(process.env[env]); if (v) cfg[k] = v; };
 set('lexwareApiKey', 'WB_LEXWARE');
 set('anthropicApiKey', 'WB_CLAUDE');
 set('discordWebhookUrl', 'WB_DISCORD');
