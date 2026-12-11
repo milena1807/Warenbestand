@@ -1,0 +1,106 @@
+# Anleitung: Warenbestand auf dem Mac einrichten
+
+Damit läuft der Warenbestand direkt auf deinem Mac. Du brauchst etwa 20 Minuten. Die Anleitung für den Windows-Server steht in [ANLEITUNG.md](ANLEITUNG.md).
+
+**Wichtig:** Die Schlüssel (Lexware, Claude, Discord) gibst du nur im Installationsfenster auf deinem Mac ein. Nie in einen Chat, in eine E-Mail oder auf GitHub.
+
+## Was anders ist als auf dem Server
+
+- Der Dienst läuft nur, solange der Mac an ist und du angemeldet bist. Ist der Mac um 6 Uhr zugeklappt oder schläft er, holt das Programm den Abruf nach. Das passiert innerhalb einer Minute, nachdem der Mac aufgewacht ist.
+- Die Oberfläche öffnest du direkt im Browser auf dem Mac, ohne Remotedesktop.
+- Die Daten liegen im Ordner `Warenbestand` in deinem Benutzerordner. Time Machine sichert sie mit, wenn du Time Machine nutzt.
+
+---
+
+## Schritt 1: Schlüssel bereitlegen
+
+1. **Lexware-API-Schlüssel**: hast du schon. Falls nicht: in Lexware Office unter <https://app.lexware.de/addons/public-api> anlegen. Er gilt höchstens 24 Monate. Trag dir das Ablaufdatum in den Kalender ein.
+2. **Claude-API-Schlüssel** (zum Auslesen der Lieferanten-PDFs):
+   - <https://platform.claude.com> öffnen und ein Konto anlegen oder dich anmelden. Das ist ein eigenes Konto mit eigener Abrechnung, getrennt von deinem claude.ai-Abo.
+   - Unter **Billing** etwa 10 € Guthaben aufladen.
+   - Unter **API Keys** auf **Create Key** klicken, Name „Warenbestand“, Schlüssel kopieren. Er wird nur einmal angezeigt.
+3. **Discord-Webhook** (optional): im gewünschten Kanal Zahnrad → **Integrationen** → **Webhooks** → **Neuer Webhook** → **Webhook-URL kopieren**.
+
+## Schritt 2: Programm laden
+
+1. <https://github.com/milena1807/warenbestand> öffnen und anmelden.
+2. Grüner Knopf **Code** → **Download ZIP**. Safari entpackt die Datei meist selbst. Sonst die ZIP-Datei im Finder doppelklicken.
+3. Den Ordner `warenbestand-main` aus „Downloads“ in deinen **Benutzerordner** ziehen, das ist der Ordner mit dem Haus-Symbol. Dort in **`Warenbestand`** umbenennen.
+   Nicht auf den Schreibtisch und nicht in „Dokumente“ legen, denn diese Ordner gleicht iCloud ab.
+
+## Schritt 3: Installieren
+
+1. Im Ordner `Warenbestand` die Datei **`INSTALLIEREN-MAC.command`** mit **Rechtsklick** (oder ctrl-Klick) → **Öffnen** starten. Dann noch einmal **Öffnen** bestätigen.
+   Das ist nur beim ersten Mal nötig. Ein normaler Doppelklick wird beim ersten Mal von macOS blockiert, weil die Datei aus dem Internet stammt.
+   Erscheint nur „nicht geöffnet“ ohne „Öffnen“-Knopf: **Systemeinstellungen** → **Datenschutz & Sicherheit** → ganz unten **Dennoch öffnen**.
+2. Es öffnet sich ein Terminal-Fenster. Fehlt Node.js, öffnet sich die Seite nodejs.org. Dort die LTS-Version für macOS (.pkg) laden und installieren, danach `INSTALLIEREN-MAC.command` noch einmal starten.
+3. Das Fenster fragt nacheinander nach den drei Schlüsseln. Jeweils mit **cmd+V** einfügen und **Enter** drücken. Die Eingabe bleibt unsichtbar, das ist Absicht. Ohne Discord einfach Enter drücken.
+4. Am Ende öffnet sich der Browser mit dem Warenbestand. Auf dem Schreibtisch liegt jetzt die Verknüpfung **Warenbestand**.
+
+Ab jetzt startet der Dienst bei jeder Anmeldung am Mac von selbst. Er ist nur auf deinem Mac erreichbar (`http://localhost:8095`).
+
+## Schritt 4: Erster Abruf und Aufräumen
+
+1. Der erste Abruf startet kurz nach der Installation von selbst. Sonst unter **Abruf & Einstellungen** auf **Jetzt abrufen** klicken. Beim ersten Mal holt das Programm alle Artikel und Belege seit 01.01.2026. Das kann 10 bis 30 Minuten dauern. Der Mac sollte dabei nicht einschlafen.
+2. Unter **Abruf & Einstellungen** bei Discord **Testnachricht senden** klicken.
+3. **Wareneingang**: die ausgelesenen Lieferantenrechnungen prüfen. Neue Positionen ordnest du einmal einem Artikel zu und stellst den Faktor ein (z. B. Karton mit 12 Flaschen = 12). Danach erkennt das Programm sie selbst.
+4. **Bestand**: Mit „nur negative“ filtern. Diese Artikel einmal zählen: Zeile anklicken, gezählte Menge eintragen, **Bestand übernehmen**.
+5. **Mindestbestand** in der Spalte eintragen.
+6. Wenn die Zuordnungen nach ein paar Wochen stabil sind: im Wareneingang **„Rechnungen automatisch buchen …“** einschalten.
+
+---
+
+## Schlüssel ändern
+
+Im Programm **Terminal** eingeben und Enter drücken:
+
+```
+~/Warenbestand/INSTALLIEREN-MAC.command schluessel
+```
+
+Dann die neuen Schlüssel eingeben. Mit Enter behältst du einen Schlüssel, den du nicht ändern willst. Danach startet der Dienst neu.
+
+## Neustart, falls etwas hängt
+
+Im Terminal:
+
+```
+~/Warenbestand/INSTALLIEREN-MAC.command neustart
+```
+
+## Neue Version einspielen
+
+1. Neue ZIP-Datei wie in Schritt 2 laden.
+2. Den Inhalt von `warenbestand-main` in `~/Warenbestand` kopieren und vorhandene Dateien ersetzen. `konfiguration.json` und der Ordner `daten` sind nicht in der ZIP-Datei und bleiben unverändert.
+3. `INSTALLIEREN-MAC.command` doppelklicken.
+
+## Abruf auch bei geschlossenem Mac (optional)
+
+Soll der Mac morgens kurz aufwachen und abrufen, gib einmal im Terminal ein. Danach fragt der Mac nach deinem Passwort:
+
+```
+sudo pmset repeat wakeorpoweron MTWRFSU 05:55:00
+```
+
+Das klappt nur, wenn der Mac am Strom hängt. Rückgängig machst du es mit `sudo pmset repeat cancel`. Ohne diese Einstellung holt das Programm den Abruf einfach nach, sobald du den Mac aufklappst.
+
+## Datensicherung
+
+Alles liegt in `~/Warenbestand/daten`:
+
+- `daten.json`: Bestand, Zuordnungen, Buchungen, Zählungen
+- `sicherung/`: jeden Tag eine Kopie, die letzten 60 Tage
+- `protokoll.log`: was der Dienst getan hat
+
+**Time Machine** sichert den Ordner mit, wenn sie eingeschaltet ist (Systemeinstellungen → Allgemein → Time Machine). Ohne Time Machine kopierst du den Ordner `daten` gelegentlich auf einen USB-Stick oder in einen Cloud-Speicher. Belege und Bestand lassen sich jederzeit neu aus Lexware berechnen. Die Zuordnungen und Zählungen gibt es aber nur in der Sicherung.
+
+## Wenn etwas nicht geht
+
+- Die Oberfläche zeigt „Der Dienst antwortet nicht“: Neustart wie oben.
+- Rote Meldung zum Lexware-Schlüssel: Der Schlüssel ist abgelaufen oder falsch kopiert. Neu anlegen und wie unter „Schlüssel ändern“ eintragen.
+- Genaue Fehlermeldungen stehen in `~/Warenbestand/daten/protokoll.log` und `konsole.log`.
+- Autostart entfernen: `~/Warenbestand/INSTALLIEREN-MAC.command entfernen`. Die Daten bleiben erhalten.
+
+## Kosten und Datenschutz
+
+Hier gilt dasselbe wie in [ANLEITUNG.md](ANLEITUNG.md#kosten): Das Auslesen kostet nach Schätzung etwa 3 bis 6 Cent pro Beleg. Der erste Abruf kostet einmalig etwa 5 bis 15 €. Die PDFs gehen zum Auslesen an die Claude-API. Bitte dort den Vertrag zur Auftragsverarbeitung abschließen.

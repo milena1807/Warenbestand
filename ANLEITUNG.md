@@ -1,4 +1,6 @@
-# Anleitung: Warenbestand auf dem Server einrichten
+# Anleitung: Warenbestand auf dem Windows-Server einrichten
+
+Für den Mac gibt es eine eigene Anleitung: [ANLEITUNG-MAC.md](ANLEITUNG-MAC.md).
 
 Diese Anleitung ist für den Windows-Server bei Strato. Du brauchst etwa 30 Minuten. Alles, was du tippen oder klicken musst, steht hier Schritt für Schritt.
 
