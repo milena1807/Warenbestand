@@ -37,10 +37,14 @@ Damit läuft der Warenbestand direkt auf deinem Mac. Du brauchst etwa 20 Minuten
 
 ## Schritt 3: Installieren
 
-1. Im Ordner `Warenbestand` die Datei **`INSTALLIEREN-MAC.command`** mit **Rechtsklick** (oder ctrl-Klick) → **Öffnen** starten. Dann noch einmal **Öffnen** bestätigen.
-   Das ist nur beim ersten Mal nötig. Ein normaler Doppelklick wird beim ersten Mal von macOS blockiert, weil die Datei aus dem Internet stammt.
-   Erscheint nur „nicht geöffnet“ ohne „Öffnen“-Knopf: **Systemeinstellungen** → **Datenschutz & Sicherheit** → ganz unten **Dennoch öffnen**.
-2. Es öffnet sich ein Terminal-Fenster. Fehlt Node.js, öffnet sich die Seite nodejs.org. Dort die LTS-Version für macOS (.pkg) laden und installieren, danach `INSTALLIEREN-MAC.command` noch einmal starten.
+1. Das Programm **Terminal** öffnen: cmd+Leertaste drücken, „Terminal“ tippen und Enter drücken. Dann diese Zeile hineinkopieren und Enter drücken:
+
+   ```
+   bash ~/Warenbestand/INSTALLIEREN-MAC.command
+   ```
+
+   Ein Doppelklick auf die Datei funktioniert beim ersten Mal nicht. macOS meldet dann „nicht verifizierter Entwickler“, weil die Datei aus dem Internet kommt und nicht bei Apple angemeldet ist. Über das Terminal gestartet, kommt diese Meldung nicht. Die Installation hebt die Sperre für den Ordner auf, danach klappt auch der Doppelklick.
+2. Fehlt Node.js, öffnet sich die Seite nodejs.org. Dort die LTS-Version für macOS (.pkg) laden und installieren, danach `INSTALLIEREN-MAC.command` noch einmal starten.
 3. Das Fenster fragt nacheinander nach den vier Schlüsseln (Lexware, Claude, Discord, GitHub). Jeweils mit **cmd+V** einfügen und **Enter** drücken. Die Eingabe bleibt unsichtbar, das ist Absicht. Ohne Discord einfach Enter drücken.
 4. Am Ende öffnet sich der Browser mit dem Warenbestand. Auf dem Schreibtisch liegt jetzt die Verknüpfung **Warenbestand**.
 
@@ -62,7 +66,7 @@ Ab jetzt startet der Dienst bei jeder Anmeldung am Mac von selbst. Er ist nur au
 Im Programm **Terminal** eingeben und Enter drücken:
 
 ```
-~/Warenbestand/INSTALLIEREN-MAC.command schluessel
+bash ~/Warenbestand/INSTALLIEREN-MAC.command schluessel
 ```
 
 Dann die neuen Schlüssel eingeben. Mit Enter behältst du einen Schlüssel, den du nicht ändern willst. Danach startet der Dienst neu.
@@ -72,7 +76,7 @@ Dann die neuen Schlüssel eingeben. Mit Enter behältst du einen Schlüssel, den
 Im Terminal:
 
 ```
-~/Warenbestand/INSTALLIEREN-MAC.command neustart
+bash ~/Warenbestand/INSTALLIEREN-MAC.command neustart
 ```
 
 ## Updates
@@ -111,7 +115,7 @@ Alles liegt in `~/Warenbestand/daten`:
 - Rote Meldung „Update: GitHub lehnt den Leseschlüssel ab“: Der Schlüssel ist abgelaufen. Neu anlegen (Schritt 1) und wie unter „Schlüssel ändern“ eintragen.
 - Rote Meldung zum Lexware-Schlüssel: Der Schlüssel ist abgelaufen oder falsch kopiert. Neu anlegen und wie unter „Schlüssel ändern“ eintragen.
 - Genaue Fehlermeldungen stehen in `~/Warenbestand/daten/protokoll.log` und `konsole.log`.
-- Autostart entfernen: `~/Warenbestand/INSTALLIEREN-MAC.command entfernen`. Die Daten bleiben erhalten.
+- Autostart entfernen: im Terminal `bash ~/Warenbestand/INSTALLIEREN-MAC.command entfernen`. Die Daten bleiben erhalten.
 
 ## Kosten und Datenschutz
 

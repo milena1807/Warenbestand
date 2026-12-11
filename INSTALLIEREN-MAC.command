@@ -1,6 +1,7 @@
 #!/bin/bash
 # Warenbestand auf dem Mac einrichten oder aktualisieren. Doppelklick genügt.
-# Beim allerersten Mal: Rechtsklick (oder ctrl-Klick) auf die Datei -> „Öffnen“ -> „Öffnen“.
+# Beim allerersten Mal im Terminal starten:  bash ~/Warenbestand/INSTALLIEREN-MAC.command
+# (macOS blockiert den Doppelklick auf Dateien aus dem Internet; danach geht auch Doppelklick).
 #   ./INSTALLIEREN-MAC.command            einrichten / aktualisieren
 #   ./INSTALLIEREN-MAC.command schluessel Schlüssel neu eingeben
 #   ./INSTALLIEREN-MAC.command neustart   Dienst neu starten
@@ -65,6 +66,9 @@ case "$MODUS" in
 esac
 
 echo "Warenbestand wird eingerichtet im Ordner: $ORDNER"
+# Download-Sperre von macOS (Quarantäne) für diesen Ordner aufheben, damit spätere Doppelklicks funktionieren
+xattr -dr com.apple.quarantine "$ORDNER" 2>/dev/null || true
+chmod +x "$ORDNER/INSTALLIEREN-MAC.command" 2>/dev/null || true
 case "$ORDNER" in
   */Downloads/*|*/Desktop/*|*/Documents/*|*"Mobile Documents"*)
     rot "Hinweis: Der Ordner liegt in Downloads, Schreibtisch oder Dokumente."
