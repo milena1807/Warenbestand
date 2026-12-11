@@ -5,3 +5,5 @@ konfiguration.json
 # Daten (Bestand, Zuordnungen, Sicherungen, Protokoll)
 daten/
 *.log
+# Sicherungskopie beim automatischen Update
+.update/

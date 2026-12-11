@@ -4,6 +4,6 @@ rem Wird von der Windows-Aufgabe "Warenbestand" beim Systemstart aufgerufen.
 cd /d "%~dp0.."
 if not exist daten mkdir daten
 :loop
-node "%~dp0..\src\server.js" >> "daten\konsole.log" 2>&1
+node "%~dp0..\src\start.js" >> "daten\konsole.log" 2>&1
 timeout /t 10 /nobreak >nul
 goto loop

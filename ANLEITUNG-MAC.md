@@ -2,7 +2,7 @@
 
 Damit läuft der Warenbestand direkt auf deinem Mac. Du brauchst etwa 20 Minuten. Die Anleitung für den Windows-Server steht in [ANLEITUNG.md](ANLEITUNG.md).
 
-**Wichtig:** Die Schlüssel (Lexware, Claude, Discord) gibst du nur im Installationsfenster auf deinem Mac ein. Nie in einen Chat, in eine E-Mail oder auf GitHub.
+**Wichtig:** Die Schlüssel (Lexware, Claude, Discord, GitHub) gibst du nur im Installationsfenster auf deinem Mac ein. Nie in einen Chat, in eine E-Mail oder auf GitHub.
 
 ## Was anders ist als auf dem Server
 
@@ -20,6 +20,13 @@ Damit läuft der Warenbestand direkt auf deinem Mac. Du brauchst etwa 20 Minuten
    - Unter **Billing** etwa 10 € Guthaben aufladen.
    - Unter **API Keys** auf **Create Key** klicken, Name „Warenbestand“, Schlüssel kopieren. Er wird nur einmal angezeigt.
 3. **Discord-Webhook** (optional): im gewünschten Kanal Zahnrad → **Integrationen** → **Webhooks** → **Neuer Webhook** → **Webhook-URL kopieren**.
+4. **GitHub-Leseschlüssel** (für automatische Updates):
+   - Auf <https://github.com> anmelden, oben rechts auf dein Profilbild → **Settings** → ganz unten links **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**.
+   - **Token name**: `Warenbestand Updates`. **Expiration**: die längste angebotene Laufzeit wählen. Das Ablaufdatum trägst du dir in den Kalender ein.
+   - **Repository access**: **Only select repositories** → `warenbestand` auswählen.
+   - **Permissions** → **Repository permissions** → **Contents**: **Read-only**. Sonst nichts ändern. „Metadata: Read-only“ setzt GitHub von selbst.
+   - **Generate token** klicken und den Schlüssel kopieren. Er beginnt mit `github_pat_` und wird nur einmal angezeigt.
+   - Der Schlüssel kann nur diese eine Ablage lesen, nichts ändern und nichts anderes sehen.
 
 ## Schritt 2: Programm laden
 
@@ -34,7 +41,7 @@ Damit läuft der Warenbestand direkt auf deinem Mac. Du brauchst etwa 20 Minuten
    Das ist nur beim ersten Mal nötig. Ein normaler Doppelklick wird beim ersten Mal von macOS blockiert, weil die Datei aus dem Internet stammt.
    Erscheint nur „nicht geöffnet“ ohne „Öffnen“-Knopf: **Systemeinstellungen** → **Datenschutz & Sicherheit** → ganz unten **Dennoch öffnen**.
 2. Es öffnet sich ein Terminal-Fenster. Fehlt Node.js, öffnet sich die Seite nodejs.org. Dort die LTS-Version für macOS (.pkg) laden und installieren, danach `INSTALLIEREN-MAC.command` noch einmal starten.
-3. Das Fenster fragt nacheinander nach den drei Schlüsseln. Jeweils mit **cmd+V** einfügen und **Enter** drücken. Die Eingabe bleibt unsichtbar, das ist Absicht. Ohne Discord einfach Enter drücken.
+3. Das Fenster fragt nacheinander nach den vier Schlüsseln (Lexware, Claude, Discord, GitHub). Jeweils mit **cmd+V** einfügen und **Enter** drücken. Die Eingabe bleibt unsichtbar, das ist Absicht. Ohne Discord einfach Enter drücken.
 4. Am Ende öffnet sich der Browser mit dem Warenbestand. Auf dem Schreibtisch liegt jetzt die Verknüpfung **Warenbestand**.
 
 Ab jetzt startet der Dienst bei jeder Anmeldung am Mac von selbst. Er ist nur auf deinem Mac erreichbar (`http://localhost:8095`).
@@ -68,11 +75,15 @@ Im Terminal:
 ~/Warenbestand/INSTALLIEREN-MAC.command neustart
 ```
 
-## Neue Version einspielen
+## Updates
 
-1. Neue ZIP-Datei wie in Schritt 2 laden.
-2. Den Inhalt von `warenbestand-main` in `~/Warenbestand` kopieren und vorhandene Dateien ersetzen. `konfiguration.json` und der Ordner `daten` sind nicht in der ZIP-Datei und bleiben unverändert.
-3. `INSTALLIEREN-MAC.command` doppelklicken.
+Updates laufen automatisch. Jedes Mal, wenn du die Oberfläche öffnest, schaut das Programm in deiner GitHub-Ablage nach einer neuen Version. Zusätzlich schaut es einmal täglich vor dem Abruf um 6 Uhr nach. Gibt es eine neue Version, wird sie eingespielt, der Dienst startet neu und die Seite lädt sich nach ein paar Sekunden neu.
+
+- Deine Daten (`daten/`) und Schlüssel (`konfiguration.json`) werden dabei nie verändert.
+- Läuft gerade ein Abruf, wartet das Update, bis er fertig ist.
+- Vor jedem Update legt das Programm eine Kopie der alten Programmdateien an. Startet die neue Version nicht, kommt nach zwei Versuchen automatisch die alte Version zurück. Unter „Abruf & Einstellungen“ erscheint dann eine Meldung.
+- Die aktuelle Version steht unten auf der Seite. Unter **Abruf & Einstellungen** kannst du mit **Jetzt nach Update suchen** sofort nachsehen.
+- Ohne GitHub-Leseschlüssel gibt es keine automatischen Updates. Dann lädst du eine neue ZIP-Datei wie in Schritt 2, kopierst ihren Inhalt über den alten Ordner und startest die Installationsdatei noch einmal.
 
 ## Abruf auch bei geschlossenem Mac (optional)
 
@@ -97,6 +108,7 @@ Alles liegt in `~/Warenbestand/daten`:
 ## Wenn etwas nicht geht
 
 - Die Oberfläche zeigt „Der Dienst antwortet nicht“: Neustart wie oben.
+- Rote Meldung „Update: GitHub lehnt den Leseschlüssel ab“: Der Schlüssel ist abgelaufen. Neu anlegen (Schritt 1) und wie unter „Schlüssel ändern“ eintragen.
 - Rote Meldung zum Lexware-Schlüssel: Der Schlüssel ist abgelaufen oder falsch kopiert. Neu anlegen und wie unter „Schlüssel ändern“ eintragen.
 - Genaue Fehlermeldungen stehen in `~/Warenbestand/daten/protokoll.log` und `konsole.log`.
 - Autostart entfernen: `~/Warenbestand/INSTALLIEREN-MAC.command entfernen`. Die Daten bleiben erhalten.

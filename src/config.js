@@ -19,6 +19,10 @@ const DEFAULTS = {
   lexwareBaseUrl: 'https://api.lexware.io',
   anthropicBaseUrl: '',
   maxKiProAbruf: 400,
+  githubToken: '',
+  githubRepo: 'milena1807/warenbestand',
+  githubBranch: 'main',
+  autoUpdate: true,
 };
 
 const isPlaceholder = (v) => !v || /^HIER-/.test(String(v));
@@ -37,11 +41,12 @@ export function loadConfig(file = process.env.WARENBESTAND_KONFIG || path.join(R
     lexwareApiKey: process.env.LEXWARE_API_KEY,
     anthropicApiKey: process.env.ANTHROPIC_API_KEY,
     discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL,
+    githubToken: process.env.WARENBESTAND_GITHUB_TOKEN,
   };
   const cfg = { ...DEFAULTS };
   for (const [k, v] of Object.entries(fromFile)) if (v !== undefined && v !== null) cfg[k] = v;
   for (const [k, v] of Object.entries(env)) if (v) cfg[k] = v;
-  for (const k of ['lexwareApiKey', 'anthropicApiKey', 'discordWebhookUrl']) {
+  for (const k of ['lexwareApiKey', 'anthropicApiKey', 'discordWebhookUrl', 'githubToken']) {
     cfg[k] = String(cfg[k] || '').trim();
     if (isPlaceholder(cfg[k])) cfg[k] = '';
   }
@@ -58,6 +63,8 @@ export function configStatus(cfg) {
     lexware: !!cfg.lexwareApiKey,
     ki: !!cfg.anthropicApiKey,
     discord: !!cfg.discordWebhookUrl,
+    github: !!cfg.githubToken,
+    autoUpdate: !!cfg.githubToken && cfg.autoUpdate !== false,
     abrufUhrzeit: cfg.abrufUhrzeit,
     startDatum: cfg.startDatum,
   };

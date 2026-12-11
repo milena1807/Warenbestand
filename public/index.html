@@ -134,10 +134,15 @@ async function refresh(){try{S=await api('/api/state');renderAll()}catch(e){$('b
 function renderBanners(){const c=S.config,b=[];
  if(!c.lexware)b.push('<div class="banner err"><b>Lexware-Schlüssel fehlt.</b> Bitte in <code>konfiguration.json</code> eintragen und den Dienst neu starten (siehe Anleitung).</div>');
  if(!c.ki)b.push('<div class="banner err"><b>Claude-Schlüssel fehlt.</b> Ohne ihn können Lieferantenrechnungen nicht ausgelesen werden.</div>');
+ const u=S.update||{};
+ if(u.status==='installiert')b.push(`<div class="banner"><span class="spin"></span>${T(u.message)} Die Seite lädt gleich neu.</div>`);
+ else if(u.status==='wartet')b.push(`<div class="banner">${T(u.message)}</div>`);
+ else if(u.status==='fehler')b.push(`<div class="banner err">Update: ${T(u.message)}</div>`);
  if(S.sync.running)b.push(`<div class="banner"><span class="spin"></span>Abruf läuft: ${T(S.sync.step)}</div>`);
  else if(S.lastFetch&&!S.lastFetch.ok)b.push(`<div class="banner err">Letzter Abruf (${fmtDT(S.lastFetch.at)}): ${T(S.lastFetch.summary)}</div>`);
  $('banners').innerHTML=b.join('');
  $('foot').textContent=S.lastFetch?`Zuletzt abgerufen: ${fmtDT(S.lastFetch.at)} · nächster automatischer Abruf täglich ${c.abrufUhrzeit} Uhr · Bestand ab ${fmtD(c.startDatum)}`:'Noch kein Abruf aus Lexware.';
+ if(S.version&&S.version.sha)$('foot').textContent+=` · Version ${S.version.sha.slice(0,7)}${S.version.date?' vom '+fmtD(S.version.date):''}`;
 }
 
 function renderKpis(){const st=S.articles,low=st.filter(a=>a.low).length,neg=st.filter(a=>a.qty<0).length,todo=S.purchases.filter(p=>p.status==='neu'||p.status==='fehler').length;
@@ -231,10 +236,10 @@ function renderStatus(){const c=S.config,f=S.lastFetch;
  <div class="bar"><button class="p" id="fetchNow2"${S.sync.running||!c.lexware?' disabled':''}>Jetzt abrufen</button></div>
  <p class="sup">Automatisch jeden Tag um ${T(c.abrufUhrzeit)} Uhr. Berücksichtigt werden alle Belege ab ${fmtD(c.startDatum)}. Der erste Abruf kann einige Minuten dauern, weil Lexware höchstens 2 Anfragen pro Sekunde erlaubt.</p>`;
  const yn=v=>v?'<span class="chip ok">eingetragen</span>':'<span class="chip w">fehlt</span>';
- $('setbox').innerHTML=`<table><tbody><tr><td>Lexware-API-Schlüssel</td><td>${yn(c.lexware)}</td></tr><tr><td>Claude-API-Schlüssel (PDF-Auslesung)</td><td>${yn(c.ki)}</td></tr><tr><td>Discord-Meldungen</td><td>${c.discord?'<span class="chip ok">an</span> <button class="l" id="dtest">Testnachricht senden</button>':'<span class="chip">aus</span>'}</td></tr></tbody></table>
+ $('setbox').innerHTML=`<table><tbody><tr><td>Lexware-API-Schlüssel</td><td>${yn(c.lexware)}</td></tr><tr><td>Claude-API-Schlüssel (PDF-Auslesung)</td><td>${yn(c.ki)}</td></tr><tr><td>Automatische Updates (GitHub-Leseschlüssel)</td><td>${c.autoUpdate?'<span class="chip ok">an</span> <button class="l" id="ucheck">Jetzt nach Update suchen</button>':'<span class="chip">aus</span>'}</td></tr><tr><td>Discord-Meldungen</td><td>${c.discord?'<span class="chip ok">an</span> <button class="l" id="dtest">Testnachricht senden</button>':'<span class="chip">aus</span>'}</td></tr></tbody></table>
  <p class="sup">Schlüssel und Webhook-Adresse stehen nur in der Datei <code>konfiguration.json</code> auf diesem Server. Nach einer Änderung dort den Dienst neu starten (siehe Anleitung).</p>`;
 }
-$('v-status').addEventListener('click',async e=>{try{if(e.target.id==='fetchNow2'){await api('/api/sync',{});await refresh()}if(e.target.id==='dtest'){await api('/api/discord/test',{});say('Testnachricht gesendet.');alert('Testnachricht an Discord gesendet.')}}catch(err){alertMsg(err)}});
+$('v-status').addEventListener('click',async e=>{try{if(e.target.id==='fetchNow2'){await api('/api/sync',{});await refresh()}if(e.target.id==='ucheck'){const u=await api('/api/update/check',{force:true});say(u.status==='aktuell'?'Du hast die neueste Version.':u.message||'');if(u.status==='aktuell')alert('Du hast die neueste Version.');await afterUpdate(u);return}if(e.target.id==='dtest'){await api('/api/discord/test',{});say('Testnachricht gesendet.');alert('Testnachricht an Discord gesendet.')}}catch(err){alertMsg(err)}});
 
 const VIEWS=['bestand','eingang','ausgang','zuordnung','status'];
 function route(){const h=location.hash.slice(1),v=VIEWS.includes(h)?h:'bestand';for(const x of VIEWS)$('v-'+x).classList.toggle('on',x===v);for(const a of document.querySelectorAll('nav a'))a.toggleAttribute('aria-current',a.getAttribute('href')==='#'+v)}
@@ -242,7 +247,12 @@ window.addEventListener('hashchange',route);
 // Während der Eingabe in einer Tabelle nicht neu zeichnen (sonst gehen Eingaben beim automatischen Aktualisieren verloren)
 const busy=id=>{const a=document.activeElement;return a&&a.closest&&a.closest('#'+id)&&/INPUT|SELECT/.test(a.tagName)};
 function renderAll(){renderBanners();renderKpis();if(!busy('stock'))renderStock();renderInbox();if(!busy('review'))renderReview();renderRcpts();renderInvs();if(!busy('maps'))renderMaps();renderStatus()}
-route();refresh();
+// Beim Öffnen: nach neuer Version suchen. Wird eine eingespielt, startet der Dienst neu und die Seite lädt neu.
+async function afterUpdate(u){if(!u||u.status!=='installiert')return;await refresh();
+ const t0=Date.now();await new Promise(r=>setTimeout(r,4000));
+ while(Date.now()-t0<180000){try{const st=await fetch('/api/state').then(r=>r.json());if(st.update&&st.update.status!=='installiert'){location.reload();return}}catch{}await new Promise(r=>setTimeout(r,2000))}
+ location.reload()}
+route();refresh().then(()=>api('/api/update/check',{})).then(afterUpdate).catch(()=>{});
 }
 </script>
 </body>

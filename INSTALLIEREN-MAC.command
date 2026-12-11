@@ -48,8 +48,9 @@ schluessel_abfragen() {
   read -r -s -p "Lexware-API-Schlüssel: " WB_LEXWARE; echo
   read -r -s -p "Claude-API-Schlüssel (beginnt mit sk-ant-): " WB_CLAUDE; echo
   read -r -s -p "Discord-Webhook-Adresse (optional, '-' zum Ausschalten): " WB_DISCORD; echo
-  WB_LEXWARE="$WB_LEXWARE" WB_CLAUDE="$WB_CLAUDE" WB_DISCORD="$WB_DISCORD" node "$ORDNER/scripts/konfig-schreiben.mjs" "$KONFIG" || return 1
-  unset WB_LEXWARE WB_CLAUDE WB_DISCORD
+  read -r -s -p "GitHub-Leseschlüssel für automatische Updates (beginnt mit github_pat_): " WB_GITHUB; echo
+  WB_LEXWARE="$WB_LEXWARE" WB_CLAUDE="$WB_CLAUDE" WB_DISCORD="$WB_DISCORD" WB_GITHUB="$WB_GITHUB" node "$ORDNER/scripts/konfig-schreiben.mjs" "$KONFIG" || return 1
+  unset WB_LEXWARE WB_CLAUDE WB_DISCORD WB_GITHUB
 }
 
 case "$MODUS" in
@@ -113,7 +114,7 @@ cat > "$PLIST" <<PLISTEOF
 <dict>
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key>
-  <array><string>$NODE</string><string>$ORDNER/src/server.js</string></array>
+  <array><string>$NODE</string><string>$ORDNER/src/start.js</string></array>
   <key>WorkingDirectory</key><string>$ORDNER</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>

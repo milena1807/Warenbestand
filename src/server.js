@@ -10,6 +10,7 @@ import { Ki } from './ki.js';
 import { syncAll, readPurchase, notifyLow } from './sync.js';
 import { prepareReview, book, cancelReceipt, stock, addCorrection, SALE_COUNTS, today } from './bestand.js';
 import { discord } from './discord.js';
+import { Updater } from './update.js';
 
 export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
   const store = new Store(cfg.datenOrdner);
@@ -17,6 +18,7 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
   const makeLex = deps.lex || (() => new Lexware({ apiKey: cfg.lexwareApiKey, baseUrl: cfg.lexwareBaseUrl }));
   const makeKi = deps.ki || (() => new Ki({ apiKey: cfg.anthropicApiKey, model: cfg.kiModell, baseURL: cfg.anthropicBaseUrl || undefined }));
   let sync = { running: false, step: '', startedAt: null };
+  const updater = deps.updater || new Updater({ cfg, root: deps.root || ROOT, log: (m) => store.log(m), isBusy: () => sync.running });
 
   async function runSync(trigger) {
     if (sync.running) return false;
@@ -32,6 +34,7 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
     } finally {
       sync = { running: false, step: '', startedAt: null };
     }
+    if (updater.state.status === 'wartet') updater.check({ force: true });
     return true;
   }
 
@@ -44,7 +47,13 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
     if (hhmm >= due && data().lastAutoRun !== today() && !sync.running) {
       data().lastAutoRun = today();
       store.save();
-      runSync('täglich ' + cfg.abrufUhrzeit);
+      updater.check().then((u) => {
+        if (u.status === 'installiert') {
+          // Neustart steht bevor: Abruf nach dem Neustart nachholen
+          data().lastAutoRun = null;
+          store.save();
+        } else runSync('täglich ' + cfg.abrufUhrzeit);
+      });
     }
   }
 
@@ -55,6 +64,8 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
     const purchases = Object.values(d.purchases).sort((a, b) => (a.date < b.date ? 1 : -1));
     return {
       config: configStatus(cfg),
+      version: updater.current(),
+      update: updater.state,
       sync,
       lastFetch: d.lastFetch,
       settings: { autoBook: d.settings.autoBook, cnMode: d.settings.cnMode },
@@ -77,6 +88,7 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
       runSync('Knopf');
       return { started: true };
     },
+    'POST /api/update/check': (b) => updater.check({ force: !!b.force }),
     'POST /api/settings': (b) => {
       if (typeof b.autoBook === 'boolean') data().settings.autoBook = b.autoBook;
       store.save();
@@ -218,7 +230,7 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
     }
   });
 
-  return { server, store, runSync, tick, state, cfg };
+  return { server, store, runSync, tick, state, cfg, updater };
 }
 
 function httpError(status, message) {
@@ -248,8 +260,7 @@ function readBody(req, limit) {
   });
 }
 
-// Direkt gestartet: Dienst laufen lassen
-if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
+export async function main() {
   let app;
   try {
     app = createApp();
@@ -257,13 +268,22 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
     console.error('Start fehlgeschlagen:', e.message);
     process.exit(1);
   }
-  const { server, store, tick, cfg } = app;
+  const { server, store, tick, cfg, updater } = app;
   process.on('uncaughtException', (e) => store.log(`Unerwarteter Fehler: ${e.stack || e.message}`));
   process.on('unhandledRejection', (e) => store.log(`Unerwarteter Fehler: ${e?.stack || e}`));
+  server.on('error', (e) => {
+    store.log(`Webserver konnte nicht starten: ${e.message}`);
+    process.exit(1);
+  });
   server.listen(cfg.port, cfg.host, () => {
-    store.log(`Warenbestand läuft: http://localhost:${cfg.port}  (Abruf täglich ${cfg.abrufUhrzeit}; Lexware-Schlüssel ${cfg.lexwareApiKey ? 'vorhanden' : 'FEHLT'}, KI-Schlüssel ${cfg.anthropicApiKey ? 'vorhanden' : 'FEHLT'}, Discord ${cfg.discordWebhookUrl ? 'an' : 'aus'})`);
+    // Nach einem Update: neue Version läuft, Sicherheitskopie wird nicht mehr gebraucht
+    fs.rmSync(path.join(ROOT, 'daten', 'update-pending.json'), { force: true });
+    const v = updater.current();
+    store.log(`Warenbestand läuft: http://localhost:${cfg.port}  (Version ${v?.sha ? v.sha.slice(0, 7) : 'unbekannt'}; Abruf täglich ${cfg.abrufUhrzeit}; Lexware-Schlüssel ${cfg.lexwareApiKey ? 'vorhanden' : 'FEHLT'}, KI-Schlüssel ${cfg.anthropicApiKey ? 'vorhanden' : 'FEHLT'}, Discord ${cfg.discordWebhookUrl ? 'an' : 'aus'}, Updates ${cfg.githubToken && cfg.autoUpdate !== false ? 'an' : 'aus'})`);
   });
   if (cfg.lexwareApiKey) setTimeout(tick, 5000);
   setInterval(() => cfg.lexwareApiKey && tick(), 60_000);
 }
 
+// Direkt gestartet (node src/server.js)
+if (import.meta.url === pathToFileURL(process.argv[1] || '').href) main();

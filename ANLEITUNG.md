@@ -4,7 +4,7 @@ Für den Mac gibt es eine eigene Anleitung: [ANLEITUNG-MAC.md](ANLEITUNG-MAC.md)
 
 Diese Anleitung ist für den Windows-Server bei Strato. Du brauchst etwa 30 Minuten. Alles, was du tippen oder klicken musst, steht hier Schritt für Schritt.
 
-**Wichtig:** Die drei Schlüssel (Lexware, Claude, Discord) gehören **nur** in die Datei `konfiguration.json` auf dem Server. Nie in einen Chat, in eine E-Mail oder auf GitHub.
+**Wichtig:** Die Schlüssel (Lexware, Claude, Discord, GitHub) gehören **nur** in die Datei `konfiguration.json` auf dem Server. Nie in einen Chat, in eine E-Mail oder auf GitHub.
 
 ---
 
@@ -20,6 +20,13 @@ Lege die Schlüssel zunächst nirgendwo ab. Du kopierst sie in Schritt 3 direkt 
 3. **Discord-Webhook** (optional, für Meldungen):
    - In Discord den Kanal wählen, in dem die Meldungen erscheinen sollen.
    - Zahnrad (Kanal bearbeiten) → **Integrationen** → **Webhooks** → **Neuer Webhook** → Name „Warenbestand“ → **Webhook-URL kopieren**.
+4. **GitHub-Leseschlüssel** (für automatische Updates):
+   - Auf <https://github.com> anmelden, oben rechts auf dein Profilbild → **Settings** → ganz unten links **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**.
+   - **Token name**: `Warenbestand Updates`. **Expiration**: die längste angebotene Laufzeit wählen. Das Ablaufdatum trägst du dir in den Kalender ein.
+   - **Repository access**: **Only select repositories** → `warenbestand` auswählen.
+   - **Permissions** → **Repository permissions** → **Contents**: **Read-only**. Sonst nichts ändern. „Metadata: Read-only“ setzt GitHub von selbst.
+   - **Generate token** klicken und den Schlüssel kopieren. Er beginnt mit `github_pat_` und wird nur einmal angezeigt.
+   - Der Schlüssel kann nur diese eine Ablage lesen, nichts ändern und nichts anderes sehen.
 
 ## Schritt 2: Programm auf den Server holen
 
@@ -42,6 +49,7 @@ Im Ordner `C:\Warenbestand` liegt jetzt unter anderem die Datei `INSTALLIEREN.cm
      "lexwareApiKey": "dein-Lexware-Schlüssel",
      "anthropicApiKey": "sk-ant-…",
      "discordWebhookUrl": "https://discord.com/api/webhooks/…",
+     "githubToken": "github_pat_…",
      "port": 8095,
      "abrufUhrzeit": "06:00",
      "startDatum": "2026-01-01",
@@ -49,7 +57,7 @@ Im Ordner `C:\Warenbestand` liegt jetzt unter anderem die Datei `INSTALLIEREN.cm
    }
    ```
 
-   Ohne Discord lässt du `"discordWebhookUrl": ""` leer.
+   Ohne Discord lässt du `"discordWebhookUrl": ""` leer. Ohne `githubToken` gibt es keine automatischen Updates.
 4. **Speichern** (Strg+S) und den Editor **schließen**. Erst dann läuft die Installation weiter.
 5. Am Ende öffnet sich der Browser mit dem Warenbestand. Auf dem Desktop liegt jetzt die Verknüpfung **Warenbestand**.
 
@@ -84,11 +92,15 @@ Der Dienst startet ab jetzt bei jedem Hochfahren des Servers von selbst, auch oh
 1. `C:\Warenbestand\konfiguration.json` mit Rechtsklick → **Öffnen mit** → **Editor** öffnen, ändern, speichern.
 2. Doppelklick auf **`NEUSTART.cmd`**.
 
-## Neue Version einspielen
+## Updates
 
-1. Neue ZIP-Datei wie in Schritt 2 herunterladen.
-2. Den Inhalt von `warenbestand-main` nach `C:\Warenbestand` kopieren und vorhandene Dateien ersetzen. `konfiguration.json` und der Ordner `daten` sind nicht in der ZIP-Datei und bleiben unverändert.
-3. Doppelklick auf **`INSTALLIEREN.cmd`**.
+Updates laufen automatisch. Jedes Mal, wenn du die Oberfläche öffnest, schaut das Programm in deiner GitHub-Ablage nach einer neuen Version. Zusätzlich schaut es einmal täglich vor dem Abruf um 6 Uhr nach. Gibt es eine neue Version, wird sie eingespielt, der Dienst startet neu und die Seite lädt sich nach ein paar Sekunden neu.
+
+- Deine Daten (`daten/`) und Schlüssel (`konfiguration.json`) werden dabei nie verändert.
+- Läuft gerade ein Abruf, wartet das Update, bis er fertig ist.
+- Vor jedem Update legt das Programm eine Kopie der alten Programmdateien an. Startet die neue Version nicht, kommt nach zwei Versuchen automatisch die alte Version zurück. Unter „Abruf & Einstellungen“ erscheint dann eine Meldung.
+- Die aktuelle Version steht unten auf der Seite. Unter **Abruf & Einstellungen** kannst du mit **Jetzt nach Update suchen** sofort nachsehen.
+- Ohne GitHub-Leseschlüssel gibt es keine automatischen Updates. Dann lädst du eine neue ZIP-Datei wie in Schritt 2, kopierst ihren Inhalt über den alten Ordner und doppelklickst `INSTALLIEREN.cmd`.
 
 ## Datensicherung
 

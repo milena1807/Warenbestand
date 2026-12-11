@@ -7,6 +7,7 @@ Kleiner Dienst, der den Warenbestand aus Lexware Office führt:
 - Bestand ab `startDatum` (01.01.2026), Altbestand per **Zählung** korrigierbar, **Mindestbestand** je Artikel.
 - Abruf täglich um `abrufUhrzeit` und per Knopf „Jetzt abrufen“. Meldungen per **Discord-Webhook**.
 - Oberfläche nur lokal unter `http://localhost:8095`.
+- **Automatische Updates** beim Öffnen der Oberfläche und täglich: neue Version aus dieser Ablage laden (GitHub-Leseschlüssel, nur Contents: Read), Programmdateien ersetzen (nie `konfiguration.json`, `daten/`), neu starten; startet sie nicht, stellt `src/start.js` die alte Version wieder her.
 
 **Einrichtung:** auf dem Mac siehe [ANLEITUNG-MAC.md](ANLEITUNG-MAC.md), auf einem Windows-Server siehe [ANLEITUNG.md](ANLEITUNG.md).
 
@@ -19,12 +20,14 @@ Kleiner Dienst, der den Warenbestand aus Lexware Office führt:
 | `src/bestand.js` | Bewegungen, Bestand, Zuordnung, Buchen, Zählung |
 | `src/lexware.js` | Lexware-API (max. 2 Anfragen/s, Wiederholung bei 429) |
 | `src/ki.js` | Auslesung per Claude API (PDF als Dokument, JSON-Schema) |
+| `src/update.js` | Automatische Updates aus GitHub |
+| `src/start.js` | Startpunkt für den Autostart, Rücknahme eines fehlerhaften Updates |
 | `src/store.js` | Speicherung in `daten/daten.json`, tägliche Sicherung |
 | `public/index.html` | Oberfläche |
 | `INSTALLIEREN-MAC.command` | Einrichtung auf dem Mac (launchd-Autostart, Schlüssel-Abfrage) |
 | `scripts/installieren.ps1` | Einrichtung als Windows-Aufgabe beim Systemstart |
 
-Geheimnisse stehen nur in `konfiguration.json` (von Git ignoriert) oder in den Umgebungsvariablen `LEXWARE_API_KEY`, `ANTHROPIC_API_KEY`, `DISCORD_WEBHOOK_URL`.
+Geheimnisse stehen nur in `konfiguration.json` (von Git ignoriert) oder in den Umgebungsvariablen `LEXWARE_API_KEY`, `ANTHROPIC_API_KEY`, `DISCORD_WEBHOOK_URL`, `WARENBESTAND_GITHUB_TOKEN`.
 
 ## Entwicklung
 

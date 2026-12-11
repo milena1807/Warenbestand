@@ -10,8 +10,9 @@ const set = (k, env) => { const v = (process.env[env] || '').trim(); if (v) cfg[
 set('lexwareApiKey', 'WB_LEXWARE');
 set('anthropicApiKey', 'WB_CLAUDE');
 set('discordWebhookUrl', 'WB_DISCORD');
+set('githubToken', 'WB_GITHUB');
 if (process.env.WB_DISCORD === '-') cfg.discordWebhookUrl = '';
 fs.writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
 fs.chmodSync(file, 0o600);
 const ok = (v) => v && !/^HIER-/.test(v);
-console.log(`Lexware-Schlüssel: ${ok(cfg.lexwareApiKey) ? 'eingetragen' : 'FEHLT'}, Claude-Schlüssel: ${ok(cfg.anthropicApiKey) ? 'eingetragen' : 'FEHLT'}, Discord: ${cfg.discordWebhookUrl ? 'an' : 'aus'}`);
+console.log(`Lexware-Schlüssel: ${ok(cfg.lexwareApiKey) ? 'eingetragen' : 'FEHLT'}, Claude-Schlüssel: ${ok(cfg.anthropicApiKey) ? 'eingetragen' : 'FEHLT'}, Discord: ${cfg.discordWebhookUrl ? 'an' : 'aus'}, automatische Updates: ${ok(cfg.githubToken) ? 'an' : 'aus'}`);
