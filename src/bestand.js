@@ -474,9 +474,11 @@ export function deleteManualSale(data, { id }) {
 }
 
 // ---- Neu anfangen: alle Zuordnungen löschen
-// Gebuchte Wareneingänge und Zählungen bleiben; Artikel ohne Buchung/Zählung werden entfernt.
+// Alle gebuchten Wareneingänge werden storniert (Belege wieder „zu prüfen“). Zählungen bleiben;
+// Artikel ohne Zählung werden entfernt.
 export function resetMappings(data) {
-  const res = { saleMaps: Object.keys(data.saleMaps || {}).length, maps: data.maps.length, articles: 0 };
+  const res = { saleMaps: Object.keys(data.saleMaps || {}).length, maps: data.maps.length, receipts: data.receipts.length, articles: 0 };
+  for (const r of [...data.receipts]) cancelReceipt(data, r.id);
   data.saleMaps = {};
   data.maps = [];
   const used = new Set([...data.receipts.flatMap((r) => r.lines.map((l) => l.articleId)), ...data.corrections.map((c) => c.articleId)]);

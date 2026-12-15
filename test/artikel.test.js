@@ -120,10 +120,12 @@ test('ASIN aus gebuchter Lieferantenrechnung kommt an den gebuchten eigenen Arti
   assert.deepEqual(r, { found: 2, added: 1, created: 1, known: 0 });
   assert.deepEqual(d.ownArticles.find((x) => x.id === a.id).codes, ['B0TEAPOT01']);
   assert.ok(d.ownArticles.some((x) => x.title === 'Tasse weiß' && x.codes.includes('B0CUP00001')));
-  // Zurücksetzen behält gebuchte Artikel
+  // Zurücksetzen storniert Buchungen und entfernt Artikel ohne Zählung
+  d.purchases.p.status = 'gebucht';
   const rr = resetMappings(d);
-  assert.ok(d.ownArticles.some((x) => x.id === a.id));
-  assert.equal(rr.articles, 1);
+  assert.equal(rr.receipts, 1);
+  assert.equal(d.purchases.p.status, 'neu');
+  assert.equal(d.ownArticles.length, 0);
 });
 
 test('Warnung bei Bestand unter 0 immer, Mindestbestand nur wenn eingeschaltet', async () => {

@@ -352,10 +352,12 @@ test('Neu anfangen: Zuordnungen löschen, ASINs aus Wareneingangsrechnungen such
     assert.ok(st.maps.length > 0);
     const r = await t.call('/api/maps/reset', {});
     assert.equal(r.articles, 1);
+    assert.equal(r.receipts, 1);
     st = await t.call('/api/state');
     assert.equal(st.maps.length, 0);
     assert.equal(st.saleMaps.length, 0);
-    assert.equal(st.receipts.length, 1, 'Buchungen bleiben');
+    assert.equal(st.receipts.length, 0, 'Buchungen storniert');
+    assert.equal(st.purchases.find((p) => p.id === 'p1').status, 'neu');
     assert.ok(fs.readdirSync(path.join(t.dir, 'sicherung')).some((f) => f.startsWith('vor-zuruecksetzen-')));
     // ASIN-Suche: alte Auslesungen ohne ASIN-Feld werden neu gelesen
     const d = t.app.store.data;
@@ -366,9 +368,11 @@ test('Neu anfangen: Zuordnungen löschen, ASINs aus Wareneingangsrechnungen such
     for (let i = 0; i < 50 && (await t.call('/api/state')).sync.running; i++) await new Promise((res) => setTimeout(res, 50));
     st = await t.call('/api/state');
     assert.equal(st.lastCodeScan.found, 2);
-    assert.equal(st.lastCodeScan.created, 1); // gebucht auf Lexware-Artikel bleibt; ungebuchte ASIN -> neuer Artikel
+    assert.equal(st.lastCodeScan.created, 2);
     assert.ok(st.articles.some((a) => (a.codes || []).includes('B0NEUNEU01')));
-    assert.equal(st.purchases.find((p) => p.id === 'p1').status, 'gebucht', 'Status bleibt');
+    assert.equal(st.purchases.find((p) => p.id === 'p1').status, 'neu');
+    // Prüfmaske erkennt die Position jetzt über die ASIN
+    assert.equal(st.purchases.find((p) => p.id === 'p1').review.lines[0].state, 'code');
   } finally {
     delete EXTRACTS.f1.lines[0].asin;
     EXTRACTS.f1.lines.pop();

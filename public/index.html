@@ -77,8 +77,8 @@ details summary{cursor:pointer;font-weight:600;margin:14px 0 8px}
 
   <section class="view" id="v-artikel">
     <details class="inv" id="fresh"><summary><b>Neu anfangen: Zuordnungen löschen und ASINs suchen</b></summary>
-      <p class="sup">1. „Alle Zuordnungen löschen“ entfernt alle gemerkten Zuordnungen (Bezeichnungen und Lieferanten-Positionen) und alle Artikel, für die noch nichts gebucht oder gezählt wurde. Gebuchte Wareneingänge und Zählungen bleiben. Vorher wird automatisch eine Sicherung angelegt.<br>
-      2. „ASINs suchen“ liest deine Wareneingangsrechnungen aus Lexware nochmal mit KI und legt für jede gefundene ASIN einen Artikel an (oder hängt sie an den gebuchten Artikel). Kostet etwa 3–6 Cent je Rechnung und dauert einige Minuten.<br>
+      <p class="sup">1. „Alle Zuordnungen löschen“ entfernt alle gemerkten Zuordnungen (Bezeichnungen und Lieferanten-Positionen), storniert alle gebuchten Wareneingänge (sie stehen danach wieder unter „Wareneingang“ zum Prüfen) und löscht alle Artikel ohne Zählung. Nur im Programm, in Lexware ändert sich nichts. Zählungen bleiben. Vorher wird automatisch eine Sicherung angelegt.<br>
+      2. „ASINs suchen“ liest deine Wareneingangsrechnungen aus Lexware nochmal mit KI und legt für jede gefundene ASIN einen Artikel an . Kostet etwa 3–6 Cent je Rechnung und dauert einige Minuten.<br>
       3. Danach darunter „Alle Vorschläge übernehmen“: Deine Rechnungsbezeichnungen werden den ASIN-Artikeln zugeordnet, wo sie ähnlich genug sind. Den Rest ordnest du einzeln zu.</p>
       <div class="bar"><button id="resetMaps">1. Alle Zuordnungen löschen</button><button class="p" id="scanCodes">2. ASINs aus Wareneingangsrechnungen suchen</button></div>
       <p class="sup" id="scanInfo"></p>
@@ -302,7 +302,7 @@ $('names').addEventListener('click',async e=>{const t=e.target;try{
 function renderFresh(){const c=S.lastCodeScan;$('scanCodes').disabled=S.sync.running||!S.config.lexware;$('resetMaps').disabled=S.sync.running;
  $('scanInfo').innerHTML=S.sync.running?`<span class="spin"></span>${T(S.sync.step)}`:c?`Letzte ASIN-Suche ${fmtDT(c.at)}: ${c.reread} Rechnungen gelesen${c.errors?`, ${c.errors} mit Fehler`:''}, ${c.found} ASINs gefunden, ${c.created} neue Artikel, ${c.added} an gebuchte Artikel gehängt, ${c.known} schon bekannt.`:''}
 $('fresh').addEventListener('click',async e=>{const t=e.target;try{
- if(t.id==='resetMaps'){if(!confirm('Wirklich alle Zuordnungen löschen? Gebuchte Wareneingänge und Zählungen bleiben, eine Sicherung wird angelegt.'))return;t.disabled=true;const r=await api('/api/maps/reset',{});alert(`Gelöscht: ${r.saleMaps} Bezeichnungs-Zuordnungen, ${r.maps} Lieferanten-Zuordnungen, ${r.articles} ungenutzte Artikel.`);await refresh()}
+ if(t.id==='resetMaps'){if(!confirm('Wirklich alle Zuordnungen löschen und alle gebuchten Wareneingänge stornieren? Zählungen bleiben, eine Sicherung wird angelegt.'))return;t.disabled=true;const r=await api('/api/maps/reset',{});alert(`Gelöscht: ${r.saleMaps} Bezeichnungs-Zuordnungen, ${r.maps} Lieferanten-Zuordnungen, ${r.articles} Artikel. Storniert: ${r.receipts} Wareneingänge.`);await refresh()}
  if(t.id==='scanCodes'){t.disabled=true;await api('/api/codes/scan',{});await refresh()}
  }catch(err){alertMsg(err);t.disabled=false}});
 function renderArts(){const own=S.articles;
