@@ -231,7 +231,7 @@ test('Warenwert: Bestand × Ø Einkaufspreis netto, Preise nachtragen', async ()
   assert.equal(st.value, 280);
 });
 
-test('Netto-EK von Hand: gilt, solange kein Preis aus Rechnungen da ist', async () => {
+test('Netto-EK von Hand hat Vorrang, leer = Durchschnitt aus Rechnungen', async () => {
   const { createArticle, updateArticle, book } = await import('../src/bestand.js');
   const d = data();
   const a = createArticle(d, { title: 'Becher', unitName: 'Stück', ek: '2,50' });
@@ -245,8 +245,11 @@ test('Netto-EK von Hand: gilt, solange kein Preis aus Rechnungen da ist', async 
   assert.throws(() => updateArticle(d, { id: a.id, ek: 'abc' }), /kein gültiger/);
   book(d, { supplier: 'S', kind: 'invoice', lines: [{ name: 'Becher', quantity: 4, factor: 1, lineNet: 12, articleId: a.id, state: 'suggest' }] });
   st = stock(d, '2026-01-01').find((x) => x.id === a.id);
-  assert.equal(st.avgCost, 3);
-  assert.equal(st.costSource, 'rechnungen');
+  assert.equal(st.avgCost, 1234.5, 'Preis von Hand hat Vorrang');
+  assert.equal(st.rcCost, 3);
   updateArticle(d, { id: a.id, ek: '' });
   assert.equal(d.ownArticles.find((x) => x.id === a.id).ek, null);
+  st = stock(d, '2026-01-01').find((x) => x.id === a.id);
+  assert.equal(st.avgCost, 3);
+  assert.equal(st.costSource, 'rechnungen');
 });

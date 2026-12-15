@@ -203,12 +203,12 @@ export function stock(data, startDatum) {
     const min = Number(data.settings.mins[a.id]) || 0;
     // Einkaufspreis: Durchschnitt (netto) aller gebuchten Wareneingänge mit Preis
     const c = costs.get(a.id);
-    // ohne Preis aus Rechnungen: Netto-EK von Hand
+    // Netto-EK von Hand hat Vorrang; sonst Durchschnitt aus gebuchten Rechnungen
     const fromRc = c && c.qty > 0 ? Math.round((c.cost / c.qty) * 10000) / 10000 : null;
-    const avgCost = fromRc ?? (a.ek != null ? a.ek : null);
-    const costSource = fromRc != null ? 'rechnungen' : a.ek != null ? 'hand' : null;
+    const avgCost = a.ek != null ? a.ek : fromRc;
+    const costSource = a.ek != null ? 'hand' : fromRc != null ? 'rechnungen' : null;
     const value = avgCost !== null ? Math.round(Math.max(qty, 0) * avgCost * 100) / 100 : null;
-    return { ...a, qty, min, mv, low: min > 0 && qty <= min, avgCost, costSource, value };
+    return { ...a, qty, min, mv, low: min > 0 && qty <= min, avgCost, costSource, rcCost: fromRc, value };
   });
 }
 
