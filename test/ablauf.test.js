@@ -58,7 +58,7 @@ function lexwareMock() {
     }
     let m;
     if ((m = u.pathname.match(/^\/v1\/(invoices|credit-notes)\/(.+)$/))) return json(SALES[m[2]]);
-    if ((m = u.pathname.match(/^\/v1\/vouchers\/(.+)$/))) return json(PURCHASES[m[1]]);
+    if ((m = u.pathname.match(/^\/v1\/vouchers\/(.+)$/))) return json(PURCHASES[m[1]] || SALES[m[1]]);
     if ((m = u.pathname.match(/^\/v1\/files\/(.+)$/))) { res.writeHead(200, { 'Content-Type': 'application/pdf' }); return res.end('%PDF-1.4 ' + m[1]); }
     res.writeHead(404); res.end();
   });
@@ -71,7 +71,10 @@ const fakeKi = { extract: async ({ files }) => {
   const id = files[0].buffer.toString().split(' ')[1];
   if (!EXTRACTS[id]) throw new Error('unbekannt');
   return JSON.parse(JSON.stringify(EXTRACTS[id]));
-}, extractSale: async ({ files }) => ({
+}, extractSale: async ({ files }) => files[0].buffer.toString().includes('fs') ? ({
+  docType: files[0].buffer.toString().includes('fs2') ? 'keineWare' : 'invoice', customer: 'Stammkunde', invoiceNumber: 'EIG-1', date: '2026-02-20',
+  lines: files[0].buffer.toString().includes('fs2') ? [] : [{ artNo: 'OL-500', gtin: '', asin: '', name: 'Olivenöl', quantity: 4, unit: 'Flasche' }, { artNo: '', gtin: '', asin: '', name: 'Teelicht rot', quantity: 2, unit: 'Stück' }],
+}) : ({
   docType: 'invoice', customer: 'Altkunde', invoiceNumber: 'ALT-7', date: files[0].buffer.toString().includes('2025') ? '2025-11-02' : '2026-01-15',
   lines: [{ artNo: '', gtin: '', asin: 'B0TEST1234', name: 'Bambusbrett', quantity: 2, unit: 'Stück' }, { artNo: '', gtin: '', asin: '', name: 'Unbekanntes Ding', quantity: 1, unit: 'Stück' }],
 }) };
@@ -299,5 +302,40 @@ test('KI: mehrere Dateien in einer Anfrage, alte Rechnung mit ASIN', async () =>
     assert.equal(ex.date, '2025-10-01');
   } finally {
     srv.close();
+  }
+});
+
+test('Selbst erstellte Rechnungen, als Einnahme-Beleg in Lexware hochgeladen, zählen als Warenausgang', async () => {
+  SALES.ein1 = { voucherType: 'salesinvoice', voucherStatus: 'open', voucherNumber: '', contactName: 'Stammkunde', voucherDate: '2026-02-20T00:00:00.000+01:00', files: ['fs1', 'fs1-s2'] };
+  SALES.ein2 = { voucherType: 'salesinvoice', voucherStatus: 'paid', voucherNumber: 'Z-1', contactName: 'Bank', voucherDate: '2026-02-21T00:00:00.000+01:00', files: ['fs2'] };
+  const t = await setup();
+  try {
+    await t.app.runSync('test');
+    let st = await t.call('/api/state');
+    const e1 = st.sales.find((x) => x.id === 'ein1');
+    assert.equal(e1.source, 'lexbeleg');
+    assert.equal(e1.voucherNumber, 'EIG-1');
+    assert.equal(e1.fileCount, 2);
+    assert.equal(e1.lineItems.length, 2);
+    assert.equal(st.sales.find((x) => x.id === 'ein2').noGoods, true);
+    assert.ok(st.openNames.some((e) => e.name === 'Teelicht rot'));
+    const ol = A.ol;
+    const before = qty(st, ol);
+    // Lexware-Artikel OL-500 wird über die Artikelnummer erkannt
+    assert.equal(e1.lineItems[0].articleId, ol);
+    // nicht erneut ausgelesen beim nächsten Abruf, Storno in Lexware wird übernommen
+    SALES.ein1.voucherStatus = 'voided';
+    await t.app.runSync('test');
+    st = await t.call('/api/state');
+    assert.equal(qty(st, ol), before + 4);
+    SALES.ein1.voucherStatus = 'open';
+    await t.app.runSync('test');
+    await t.call('/api/sale/retry', { id: 'ein1' });
+    st = await t.call('/api/state');
+    assert.equal(qty(st, ol), before);
+  } finally {
+    delete SALES.ein1;
+    delete SALES.ein2;
+    t.close();
   }
 });

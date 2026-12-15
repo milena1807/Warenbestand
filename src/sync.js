@@ -1,6 +1,6 @@
 // Abruf aus Lexware: Artikel, Ausgangsrechnungen/Gutschriften (Abgang) und
 // Eingangsbelege (PDF -> KI-Auslesung -> Eingangskorb oder automatisch buchen).
-import { prepareReview, allKnown, book, stock, today, refreshArticles, openNames } from './bestand.js';
+import { prepareReview, allKnown, book, stock, today, refreshArticles, openNames, saleLines, nz } from './bestand.js';
 import { discord } from './discord.js';
 
 const day = (s) => String(s || '').slice(0, 10);
@@ -8,7 +8,7 @@ const day = (s) => String(s || '').slice(0, 10);
 export async function syncAll({ store, cfg, lex, ki, progress = () => {} }) {
   const data = store.data;
   const log = (m) => store.log(m);
-  const sum = { articles: 0, sales: 0, salesUpdated: 0, purchasesNew: 0, review: [], autoBooked: [], noGoods: 0, errors: [] };
+  const sum = { articles: 0, sales: 0, salesUpdated: 0, incomeNew: 0, purchasesNew: 0, review: [], autoBooked: [], noGoods: 0, errors: [] };
 
   progress('Artikel werden geladen …');
   const arts = await lex.articles();
@@ -42,9 +42,52 @@ export async function syncAll({ store, cfg, lex, ki, progress = () => {} }) {
   }
   store.save();
 
+  // Selbst erstellte Rechnungen, die als Einnahme-Beleg (PDF) in Lexware hochgeladen wurden
+  let kiCount = 0;
+  progress('Hochgeladene eigene Rechnungen werden geladen …');
+  const incList = await lex.voucherlist('salesinvoice,salescreditnote', cfg.startDatum);
+  sum.sales += incList.length;
+  for (const v of incList) {
+    const known = data.sales[v.id];
+    if (known && known.status !== 'fehler') {
+      if (known.status !== v.voucherStatus) known.status = v.voucherStatus; // z. B. storniert
+      continue;
+    }
+    if (kiCount >= cfg.maxKiProAbruf) {
+      sum.errors.push(`Mehr als ${cfg.maxKiProAbruf} neue Belege – Rest beim nächsten Abruf.`);
+      break;
+    }
+    const s = {
+      id: v.id,
+      source: 'lexbeleg',
+      voucherType: v.voucherType,
+      kind: v.voucherType === 'salescreditnote' ? 'creditnote' : 'invoice',
+      voucherNumber: v.voucherNumber || '',
+      date: day(v.voucherDate),
+      status: v.voucherStatus,
+      contactName: v.contactName || '',
+      updatedDate: v.updatedDate,
+      lineItems: null,
+    };
+    data.sales[v.id] = s;
+    if (v.voucherStatus === 'voided') continue;
+    progress(`Eigene Rechnung ${v.voucherNumber || v.contactName || ''} wird ausgelesen …`);
+    try {
+      await readIncome({ s, lex, ki, data });
+      kiCount++;
+      if (!known) sum.incomeNew++;
+    } catch (e) {
+      s.status = 'fehler';
+      s.lexStatus = v.voucherStatus;
+      s.error = e.message;
+      sum.errors.push(`Eigene Rechnung ${s.voucherNumber || s.contactName}: ${e.message}`);
+      log(`Fehler beim Auslesen ${s.id}: ${e.message}`);
+    }
+    store.save();
+  }
+
   progress('Eingangsbelege werden geladen …');
   const purList = await lex.voucherlist('purchaseinvoice,purchasecreditnote', cfg.startDatum);
-  let kiCount = 0;
   for (const v of purList) {
     const known = data.purchases[v.id];
     if (known && known.status !== 'fehler') continue; // schon bearbeitet
@@ -99,17 +142,49 @@ export async function syncAll({ store, cfg, lex, ki, progress = () => {} }) {
   return sum;
 }
 
-export async function readPurchase({ p, lex, ki, data }) {
-  const v = await lex.voucher(p.id);
+// Beleg und alle seine Dateien (z. B. zwei einzeln hochgeladene Seiten) holen
+async function voucherFiles(lex, id) {
+  const v = await lex.voucher(id);
   const files = Array.isArray(v.files) ? v.files : [];
-  if (!p.contactName && v.contactName) p.contactName = v.contactName;
   if (!files.length) throw new Error('Kein PDF am Beleg in Lexware.');
-  // Alle Dateien des Belegs (z. B. zwei einzeln hochgeladene Seiten) zusammen auslesen
   const ids = files.map((f) => (typeof f === 'string' ? f : f?.id || f?.documentFileId)).filter(Boolean).slice(0, 10);
   const docs = [];
-  for (const id of ids) docs.push(await lex.file(id));
+  for (const fid of ids) {
+    const f = await lex.file(fid);
+    docs.push({ buffer: f.buffer, contentType: f.contentType });
+  }
+  return { v, docs };
+}
+
+export async function readIncome({ s, lex, ki, data }) {
+  const { v, docs } = await voucherFiles(lex, s.id);
+  if (!s.contactName && v.contactName) s.contactName = v.contactName;
+  s.fileCount = docs.length;
+  const ex = await ki.extractSale({ files: docs, articles: data.articles, fallbackDate: s.date || today() });
+  if (!s.date) s.date = ex.date;
+  if (!s.voucherNumber) s.voucherNumber = ex.invoiceNumber;
+  if (!s.contactName) s.contactName = ex.customer;
+  if (ex.docType === 'creditnote') s.kind = 'creditnote';
+  s.invoiceNumber = ex.invoiceNumber;
+  s.noGoods = ex.docType === 'keineWare' || !ex.lines.length;
+  s.lineItems = s.noGoods ? [] : saleLines(ex.lines);
+  if (s.status === 'fehler') s.status = s.lexStatus || 'open';
+  s.error = null;
+  s.readAt = new Date().toISOString();
+  // Dieselbe Rechnung schon von Hand als PDF hochgeladen? Dann zählt nur der Lexware-Beleg.
+  for (const o of Object.values(data.sales)) {
+    if (o.source === 'pdf' && o.id !== s.id && ex.invoiceNumber && nz(o.voucherNumber) === nz(ex.invoiceNumber)) {
+      delete data.sales[o.id];
+      s.replacedManual = o.voucherNumber;
+    }
+  }
+}
+
+export async function readPurchase({ p, lex, ki, data }) {
+  const { v, docs } = await voucherFiles(lex, p.id);
+  if (!p.contactName && v.contactName) p.contactName = v.contactName;
   p.fileCount = docs.length;
-  const ex = await ki.extract({ files: docs.map((f) => ({ buffer: f.buffer, contentType: f.contentType })), articles: data.articles, fallbackDate: p.date || today() });
+  const ex = await ki.extract({ files: docs, articles: data.articles, fallbackDate: p.date || today() });
   if (p.kind === 'purchasecreditnote' && ex.docType === 'invoice') ex.docType = 'creditnote';
   if (!ex.supplier || ex.supplier === 'Unbekannter Lieferant') ex.supplier = p.contactName || ex.supplier;
   if (!ex.invoiceNumber) ex.invoiceNumber = p.voucherNumber;
@@ -119,7 +194,7 @@ export async function readPurchase({ p, lex, ki, data }) {
 }
 
 function summaryText(sum) {
-  const parts = [`${sum.articles} Artikel`, `${sum.sales} Ausgangsbelege (${sum.salesUpdated} neu/geändert)`, `${sum.purchasesNew} neue Eingangsbelege`];
+  const parts = [`${sum.articles} Artikel`, `${sum.sales} Ausgangsbelege (${sum.salesUpdated + (sum.incomeNew || 0)} neu/geändert)`, `${sum.purchasesNew} neue Eingangsbelege`];
   if (sum.autoBooked.length) parts.push(`${sum.autoBooked.length} automatisch gebucht`);
   if (sum.review.length) parts.push(`${sum.review.length} zu prüfen`);
   if (sum.noGoods) parts.push(`${sum.noGoods} ohne Ware`);

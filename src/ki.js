@@ -128,7 +128,7 @@ export const SALE_SCHEMA = {
   additionalProperties: false,
   required: ['docType', 'customer', 'invoiceNumber', 'date', 'lines'],
   properties: {
-    docType: { type: 'string', enum: ['invoice', 'creditnote'] },
+    docType: { type: 'string', enum: ['invoice', 'creditnote', 'keineWare'] },
     customer: { type: 'string' },
     invoiceNumber: { type: 'string' },
     date: { type: 'string', description: 'YYYY-MM-DD' },
@@ -149,7 +149,7 @@ export function buildSalePrompt(articles) {
 
 Regeln:
 - Lies ALLE Seiten vollständig; Positionen stehen oft auch auf Seite 2 und später. Keine Position auslassen, keine doppelt.
-- docType: "creditnote" bei Gutschrift/Rechnungskorrektur/Storno, sonst "invoice".
+- docType: "creditnote" bei Gutschrift/Rechnungskorrektur/Storno, "keineWare" wenn der Beleg keinen Warenverkauf enthält (z. B. Auszahlung, Zinsen, Erstattung, reine Dienstleistung), sonst "invoice". Bei "keineWare" ist lines leer.
 - customer: Name des Kunden (Rechnungsempfänger). invoiceNumber: Rechnungsnummer. date: Rechnungsdatum YYYY-MM-DD.
 - lines: nur echte Positionen, keine Summen- oder Steuerzeilen. Versand, Rabatt usw. als eigene Position aufnehmen.
 - name: Positionsbezeichnung genau wie auf der Rechnung. quantity: Menge (bei Gutschriften positiv). unit: Einheit.
@@ -161,7 +161,7 @@ ${articleList(articles)}`;
 
 export function normalizeSale(d, fallbackDate) {
   return {
-    docType: d?.docType === 'creditnote' ? 'creditnote' : 'invoice',
+    docType: ['creditnote', 'keineWare'].includes(d?.docType) ? d.docType : 'invoice',
     customer: String(d?.customer || '').trim(),
     invoiceNumber: String(d?.invoiceNumber || '').trim(),
     date: /^\d{4}-\d{2}-\d{2}$/.test(d?.date || '') ? d.date : fallbackDate,

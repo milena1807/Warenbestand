@@ -7,7 +7,7 @@ import { loadConfig, configStatus, ROOT } from './config.js';
 import { Store } from './store.js';
 import { Lexware } from './lexware.js';
 import { Ki } from './ki.js';
-import { syncAll, readPurchase, notifyLow } from './sync.js';
+import { syncAll, readPurchase, readIncome, notifyLow } from './sync.js';
 import { prepareReview, book, cancelReceipt, stock, addCorrection, SALE_COUNTS, today, openNames, mapName, applyAllNames, createArticle, updateArticle, mergeArticles, deleteArticle, saleArticle, codeIndex, previewSale, addManualSale, deleteManualSale } from './bestand.js';
 import { discord } from './discord.js';
 import { Updater } from './update.js';
@@ -177,6 +177,20 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
       const s = await wrap(() => addManualSale(data(), b));
       store.log(`Alte Rechnung erfasst: ${s.voucherNumber} ${s.contactName} (${s.lineItems.length} Positionen)`);
       return s;
+    },
+    'POST /api/sale/retry': async (b) => {
+      const s = data().sales[b.id];
+      if (!s || s.source !== 'lexbeleg') throw httpError(404, 'Beleg nicht gefunden.');
+      try {
+        await readIncome({ s, lex: makeLex(), ki: makeKi(), data: data() });
+      } catch (e) {
+        s.error = e.message;
+        store.save();
+        throw httpError(502, e.message);
+      }
+      store.save();
+      await notifyLow({ store, cfg });
+      return { ok: true };
     },
     'POST /api/sale/delete': async (b) => wrap(() => deleteManualSale(data(), b)),
     'POST /api/map/update': (b) => {

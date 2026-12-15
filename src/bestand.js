@@ -447,6 +447,8 @@ export function previewSale(data, ex) {
   };
 }
 
+export const saleLines = (lines) => (lines || []).filter((l) => l.name).map((l) => ({ id: null, type: 'custom', name: String(l.name), quantity: Number(l.quantity) || 0, unitName: String(l.unit || ''), artNo: String(l.artNo || ''), gtin: String(l.gtin || ''), asin: String(l.asin || '') }));
+
 export function addManualSale(data, ex) {
   if (!ex || !Array.isArray(ex.lines) || !ex.lines.length) throw new Error('Keine Positionen.');
   const id = 'pdf-' + newId();
@@ -459,7 +461,7 @@ export function addManualSale(data, ex) {
     status: 'paid',
     contactName: String(ex.customer || ''),
     addedAt: new Date().toISOString(),
-    lineItems: ex.lines.filter((l) => l.name).map((l) => ({ id: null, type: 'custom', name: String(l.name), quantity: Number(l.quantity) || 0, unitName: String(l.unit || ''), artNo: String(l.artNo || ''), gtin: String(l.gtin || ''), asin: String(l.asin || '') })),
+    lineItems: saleLines(ex.lines),
   };
   return data.sales[id];
 }
