@@ -153,8 +153,9 @@ export function cancelReceipt(data, id) {
 export function moves(data, startDatum) {
   const m = [];
   const idx = codeIndex(data);
+  const dups = saleDuplicates(data);
   for (const s of Object.values(data.sales)) {
-    if (!SALE_COUNTS(s) || s.date < startDatum) continue;
+    if (!SALE_COUNTS(s) || s.date < startDatum || dups.has(s.id)) continue;
     const isCn = s.kind === 'creditnote';
     if (isCn && data.settings.cnMode[s.id] === 'price') continue;
     for (const l of s.lineItems || []) {
@@ -300,8 +301,9 @@ export function bestArticle(articles, name, threshold = 0.6) {
 export function openNames(data, startDatum) {
   const by = new Map();
   const idx = codeIndex(data);
+  const dups = saleDuplicates(data);
   for (const s of Object.values(data.sales)) {
-    if (!SALE_COUNTS(s) || s.date < startDatum) continue;
+    if (!SALE_COUNTS(s) || s.date < startDatum || dups.has(s.id)) continue;
     for (const l of s.lineItems || []) {
       if (saleArticle(data, l, idx) !== undefined || !l.name) continue;
       const key = saleKey(l.name);
@@ -547,6 +549,65 @@ export function codesFromPurchases(data) {
         createArticle(data, { title: t, unitName: 'Stück', codes: [m] });
         res.created++;
       }
+    }
+  }
+  return res;
+}
+
+// ---- Doppelte Rechnungen
+const numKey = (v) => nz(v).replace(/\s+/g, '');
+const SALE_RANK = (s) => (s.source === 'pdf' ? 2 : s.source === 'lexbeleg' ? 1 : 0);
+
+// Ausgangsrechnungen mit gleicher Nummer und Art: nur eine zählt (Lexware-Rechnung > Lexware-Beleg > PDF).
+// Ergebnis: Map id -> id der Rechnung, die zählt.
+export function saleDuplicates(data) {
+  const notDup = data.settings?.notDup || {};
+  const groups = new Map();
+  for (const s of Object.values(data.sales)) {
+    if (!SALE_COUNTS(s) || s.status === 'fehler' || s.noGoods || notDup[s.id]) continue;
+    const k = numKey(s.voucherNumber);
+    if (!k || k === 'ohnenr') continue;
+    const key = `${s.kind}|${k}`;
+    (groups.get(key) || groups.set(key, []).get(key)).push(s);
+  }
+  const out = new Map();
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    g.sort((a, b) => SALE_RANK(a) - SALE_RANK(b) || String(a.addedAt || a.date).localeCompare(String(b.addedAt || b.date)) || a.id.localeCompare(b.id));
+    for (const s of g.slice(1)) out.set(s.id, g[0].id);
+  }
+  return out;
+}
+
+const purNo = (p) => numKey(p.extract?.invoiceNumber || p.voucherNumber);
+const purSup = (p) => nz(p.extract?.supplier || p.contactName).split(' ')[0] || '';
+const samePurchase = (a, b) => purNo(a) && purNo(a) === purNo(b) && (a.date === b.date || (purSup(a) && purSup(a) === purSup(b)));
+
+// Eingangsrechnungen: gleicher Beleg zweimal in Lexware. Ergebnis: Map id -> id des Belegs, der bleibt.
+export function purchaseDuplicates(data) {
+  const live = Object.values(data.purchases).filter((p) => !['verworfen', 'keineWare', 'doppelt'].includes(p.status) && !p.notDup && purNo(p));
+  live.sort((a, b) => (a.status === 'gebucht' ? 0 : 1) - (b.status === 'gebucht' ? 0 : 1) || String(a.fetchedAt).localeCompare(String(b.fetchedAt)) || a.id.localeCompare(b.id));
+  const out = new Map();
+  const keep = [];
+  for (const p of live) {
+    const k = keep.find((q) => samePurchase(q, p));
+    if (k) out.set(p.id, k.id);
+    else keep.push(p);
+  }
+  return out;
+}
+
+// Offene doppelte Eingangsbelege als „doppelt“ ablegen (zählen nicht, erscheinen nicht im Eingangskorb).
+// Doppelt gebuchte werden nur gemeldet, nicht automatisch storniert.
+export function markDuplicates(data) {
+  const res = { purchases: 0, bookedTwice: [], sales: saleDuplicates(data).size };
+  for (const [id, keepId] of purchaseDuplicates(data)) {
+    const p = data.purchases[id];
+    if (p.status === 'gebucht') res.bookedTwice.push(id);
+    else {
+      p.status = 'doppelt';
+      p.dupOf = keepId;
+      res.purchases++;
     }
   }
   return res;

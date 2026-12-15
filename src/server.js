@@ -8,7 +8,7 @@ import { Store } from './store.js';
 import { Lexware } from './lexware.js';
 import { Ki } from './ki.js';
 import { syncAll, readPurchase, readIncome, notifyLow, scanPurchaseCodes } from './sync.js';
-import { prepareReview, book, cancelReceipt, stock, addCorrection, SALE_COUNTS, today, openNames, mapName, applyAllNames, createArticle, updateArticle, mergeArticles, deleteArticle, saleArticle, codeIndex, resetMappings, previewSale, addManualSale, deleteManualSale } from './bestand.js';
+import { prepareReview, book, cancelReceipt, stock, addCorrection, SALE_COUNTS, today, openNames, mapName, applyAllNames, createArticle, updateArticle, mergeArticles, deleteArticle, saleArticle, codeIndex, resetMappings, saleDuplicates, purchaseDuplicates, markDuplicates, previewSale, addManualSale, deleteManualSale } from './bestand.js';
 import { discord } from './discord.js';
 import { Updater } from './update.js';
 
@@ -73,11 +73,16 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
       articles: st.map(({ mv, ...a }) => ({ ...a, mv })),
       sales: (() => {
         const idx = codeIndex(d);
-        return sales.slice(0, 400).map((x) => ({ ...x, beforeStart: x.date < cfg.startDatum, lineItems: x.lineItems && x.lineItems.map((l) => ({ ...l, articleId: saleArticle(d, l, idx) ?? null })) }));
+        const dups = saleDuplicates(d);
+        const byId = (id) => d.sales[id];
+        return sales.slice(0, 400).map((x) => ({ ...x, dupOf: dups.has(x.id) ? `${byId(dups.get(x.id)).voucherNumber} (${byId(dups.get(x.id)).source === 'pdf' ? 'hochgeladen' : 'Lexware'}, ${String(byId(dups.get(x.id)).date).split('-').reverse().join('.')})` : null, notDup: !!d.settings.notDup?.[x.id], beforeStart: x.date < cfg.startDatum, lineItems: x.lineItems && x.lineItems.map((l) => ({ ...l, articleId: saleArticle(d, l, idx) ?? null })) }));
       })(),
       salesTotal: sales.length,
       salesCounted: sales.filter(SALE_COUNTS).length,
-      purchases: purchases.map((p) => ({ ...p, review: p.extract && p.status !== 'keineWare' ? prepareReview(p.extract, d.articles, d.maps) : null })),
+      purchases: (() => {
+        const pd = purchaseDuplicates(d);
+        return purchases.map((p) => ({ ...p, dupWith: pd.has(p.id) ? d.purchases[pd.get(p.id)]?.voucherNumber || d.purchases[pd.get(p.id)]?.extract?.invoiceNumber || '' : p.dupOf ? d.purchases[p.dupOf]?.voucherNumber || '' : null, review: p.extract && p.status !== 'keineWare' ? prepareReview(p.extract, d.articles, d.maps) : null }));
+      })(),
       openNames: openNames(d, cfg.startDatum),
       saleMaps: Object.entries(d.saleMaps || {}).map(([key, m]) => ({ key, ...m })).sort((a, b) => a.name.localeCompare(b.name, 'de')),
       receipts: d.receipts.slice().reverse(),
@@ -174,6 +179,7 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
       if (!p) throw httpError(404, 'Beleg nicht gefunden.');
       if (!['verworfen', 'neu', 'keineWare'].includes(b.status) || p.status === 'gebucht') throw httpError(400, 'Status nicht möglich.');
       if (b.status === 'neu' && p.extract && p.extract.docType === 'keineWare') p.extract.docType = 'invoice';
+      if (b.status === 'neu' && p.status === 'doppelt') { p.notDup = true; delete p.dupOf; }
       p.status = b.status;
       store.save();
       return { ok: true };
@@ -211,6 +217,19 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
       store.save();
       await notifyLow({ store, cfg });
       return { ok: true };
+    },
+    'POST /api/sale/notdup': async (b) => {
+      const s = data().sales[b.id];
+      if (!s) throw httpError(404, 'Rechnung nicht gefunden.');
+      data().settings.notDup = data().settings.notDup || {};
+      if (b.value) data().settings.notDup[b.id] = true;
+      else delete data().settings.notDup[b.id];
+      return wrap(() => ({ ok: true }));
+    },
+    'POST /api/duplicates/check': async () => {
+      const r = await wrap(() => markDuplicates(data()));
+      store.log(`Prüfung auf doppelte Rechnungen: ${JSON.stringify(r)}`);
+      return { purchases: r.purchases, bookedTwice: r.bookedTwice.length, sales: r.sales };
     },
     'POST /api/sale/delete': async (b) => wrap(() => deleteManualSale(data(), b)),
     'POST /api/map/update': (b) => {

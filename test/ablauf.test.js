@@ -165,7 +165,16 @@ test('Abruf, Prüfen, Buchen, Lernen, automatisch buchen, Stornieren, Zählung',
     PURCHASES.p3.files = ['f4'];
     await t.app.runSync('test');
     st = await t.call('/api/state');
-    assert.equal(st.purchases.find((p) => p.id === 'p3').status, 'gebucht'); // jetzt ausgelesen und automatisch gebucht
+    // jetzt ausgelesen: gleiche Rechnung ER-2 wie p4 -> doppelt, nicht im Eingangskorb
+    const p3b = st.purchases.find((p) => p.id === 'p3');
+    assert.equal(p3b.status, 'doppelt');
+    assert.equal(p3b.dupWith, 'ER-2');
+    assert.match(st.lastFetch.summary, /1 doppelte Eingangsbelege/);
+    // „doch prüfen“ hebt die Markierung dauerhaft auf
+    await t.call('/api/purchase/status', { id: 'p3', status: 'neu' });
+    await t.app.runSync('test');
+    st = await t.call('/api/state');
+    assert.equal(st.purchases.find((p) => p.id === 'p3').status, 'neu');
 
     // Daten liegen in daten.json, Sicherung vorhanden
     assert.ok(fs.existsSync(path.join(t.dir, 'daten.json')));
@@ -376,6 +385,29 @@ test('Neu anfangen: Zuordnungen löschen, ASINs aus Wareneingangsrechnungen such
   } finally {
     delete EXTRACTS.f1.lines[0].asin;
     EXTRACTS.f1.lines.pop();
+    t.close();
+  }
+});
+
+test('Doppelte Ausgangsrechnungen zählen nur einmal', async () => {
+  const t = await setup();
+  try {
+    await t.app.runSync('test');
+    let st = await t.call('/api/state');
+    const before = qty(st, A.ol);
+    // RE-1 aus Lexware nochmal als PDF hochgeladen
+    await t.call('/api/sale/manual', { docType: 'invoice', invoiceNumber: 'RE 1', date: '2026-02-01', customer: 'K', lines: [{ name: 'Olivenöl', artNo: 'OL-500', quantity: 10, unit: 'Fl' }] });
+    st = await t.call('/api/state');
+    assert.equal(qty(st, A.ol), before, 'zählt nicht doppelt');
+    const dup = st.sales.find((x) => x.source === 'pdf');
+    assert.match(dup.dupOf, /RE-1 \(Lexware/);
+    const r = await t.call('/api/duplicates/check', {});
+    assert.equal(r.sales, 1);
+    // „zählt doch“
+    await t.call('/api/sale/notdup', { id: dup.id, value: true });
+    st = await t.call('/api/state');
+    assert.equal(qty(st, A.ol), before - 10);
+  } finally {
     t.close();
   }
 });

@@ -1,6 +1,6 @@
 // Abruf aus Lexware: Artikel, Ausgangsrechnungen/Gutschriften (Abgang) und
 // Eingangsbelege (PDF -> KI-Auslesung -> Eingangskorb oder automatisch buchen).
-import { prepareReview, allKnown, book, stock, today, refreshArticles, openNames, saleLines, nz, codesFromPurchases } from './bestand.js';
+import { prepareReview, allKnown, book, stock, today, refreshArticles, openNames, saleLines, nz, codesFromPurchases, purchaseDuplicates, markDuplicates } from './bestand.js';
 import { discord } from './discord.js';
 
 const day = (s) => String(s || '').slice(0, 10);
@@ -122,7 +122,13 @@ export async function syncAll({ store, cfg, lex, ki, progress = () => {} }) {
       continue;
     }
     if (!known) sum.purchasesNew++;
-    if (p.status === 'keineWare') {
+    const dupOf = p.status === 'neu' && purchaseDuplicates(data).get(p.id);
+    if (dupOf) {
+      p.status = 'doppelt';
+      p.dupOf = dupOf;
+      sum.duplicates = (sum.duplicates || 0) + 1;
+      log(`Doppelter Eingangsbeleg ${p.contactName} ${p.voucherNumber} (wie ${dupOf}) – nicht in den Eingangskorb`);
+    } else if (p.status === 'keineWare') {
       sum.noGoods++;
     } else if (data.settings.autoBook && p.extract.docType === 'invoice') {
       const review = prepareReview(p.extract, data.articles, data.maps);
@@ -134,6 +140,10 @@ export async function syncAll({ store, cfg, lex, ki, progress = () => {} }) {
     store.save();
   }
 
+  const dd = markDuplicates(data);
+  sum.duplicates = (sum.duplicates || 0) + dd.purchases;
+  sum.salesDuplicates = dd.sales;
+  sum.bookedTwice = dd.bookedTwice.length;
   sum.openNames = openNames(data, cfg.startDatum).length;
   data.lastFetch = { at: new Date().toISOString(), ok: sum.errors.length === 0, summary: summaryText(sum), lexwareRequests: lex.requests };
   store.save();
@@ -225,6 +235,9 @@ function summaryText(sum) {
   if (sum.autoBooked.length) parts.push(`${sum.autoBooked.length} automatisch gebucht`);
   if (sum.review.length) parts.push(`${sum.review.length} zu prüfen`);
   if (sum.noGoods) parts.push(`${sum.noGoods} ohne Ware`);
+  if (sum.duplicates) parts.push(`${sum.duplicates} doppelte Eingangsbelege aussortiert`);
+  if (sum.salesDuplicates) parts.push(`${sum.salesDuplicates} doppelte Ausgangsrechnungen (zählen einmal)`);
+  if (sum.bookedTwice) parts.push(`${sum.bookedTwice} Eingangsrechnungen doppelt gebucht – bitte prüfen`);
   if (sum.openNames) parts.push(`${sum.openNames} neue Bezeichnungen zuzuordnen`);
   if (sum.errors.length) parts.push(`${sum.errors.length} Fehler`);
   return parts.join(', ');
