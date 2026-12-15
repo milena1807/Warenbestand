@@ -202,3 +202,12 @@ test('Gleicher Name, andere ASIN: eigener Artikel statt Zusammenlegen', async ()
   assert.ok(neu && neu.id !== fan.id);
   assert.equal(neu.title, 'Shark Ventilator grau (B0OTHER001)');
 });
+
+test('Beliebig viele Nummern je Artikel, zu kurze werden gemeldet', async () => {
+  const { createArticle, updateArticle } = await import('../src/bestand.js');
+  const d = data();
+  const a = createArticle(d, { title: 'Ventilator', unitName: 'Stück' });
+  updateArticle(d, { id: a.id, codes: 'B0F29LXJFK, FA050EU\nFA-050-EU-GR, 4006381333931, X12' });
+  assert.deepEqual(d.ownArticles.find((x) => x.id === a.id).codes, ['B0F29LXJFK', 'FA050EU', 'FA050EUGR', '4006381333931', 'X12']);
+  assert.throws(() => updateArticle(d, { id: a.id, codes: 'B0F29LXJFK, 12' }), /Zu kurz.*12/);
+});

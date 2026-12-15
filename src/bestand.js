@@ -223,7 +223,8 @@ export function refreshArticles(data) {
 
 // ---- Eindeutige Nummern: ASIN, EAN/GTIN, Artikel- oder Produktnummer
 export const normCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-const codeOk = (c) => c.length >= 4 && !/^\d{1,3}$/.test(c);
+// Nummern: beliebig viele je Artikel; reine Ziffern ab 4 Stellen, sonst ab 3 Zeichen (kürzere würden z. B. „Karton 12“ treffen)
+const codeOk = (c) => c.length >= 3 && !/^\d{1,3}$/.test(c);
 export const ASIN_RE = /\bB0[A-Z0-9]{8}\b/g;
 
 export function codeIndex(data) {
@@ -422,7 +423,10 @@ export function updateArticle(data, { id, title, unitName, codes }) {
   }
   if (unitName !== undefined) a.unitName = String(unitName).trim() || 'Stück';
   if (codes !== undefined) {
-    const list = parseCodes(codes);
+    const raw = (Array.isArray(codes) ? codes : String(codes || '').split(/[,;\n]+/)).map((x) => String(x).trim()).filter(Boolean);
+    const bad = raw.filter((x) => !codeOk(normCode(x)));
+    if (bad.length) throw new Error(`Zu kurz für eine eindeutige Nummer: ${bad.join(', ')} (mindestens 3 Zeichen, reine Zahlen mindestens 4 Stellen).`);
+    const list = parseCodes(raw);
     for (const c of list) {
       const other = data.articles.find((x) => x.id !== id && ((x.codes || []).includes(c) || normCode(x.gtin) === c));
       if (other) throw new Error(`Die Nummer ${c} gehört schon zu „${other.title}“.`);
