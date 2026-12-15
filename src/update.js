@@ -144,7 +144,7 @@ export class Updater {
     return readVersion(this.root);
   }
 
-  // Prüfen und, falls neu, einspielen. Höchstens alle 10 Minuten (außer force).
+  // Prüfen und, falls neu, einspielen. Höchstens einmal pro Minute (außer force).
   async check({ force = false } = {}) {
     if (!this.cfg.githubToken || this.cfg.autoUpdate === false) {
       this.state = { status: 'aus', message: this.cfg.githubToken ? 'Automatische Updates ausgeschaltet.' : 'Kein GitHub-Leseschlüssel eingetragen.', checkedAt: null };
@@ -152,7 +152,7 @@ export class Updater {
     }
     if (this.running) return this.state;
     const last = this.state.checkedAt ? Date.parse(this.state.checkedAt) : 0;
-    if (!force && Date.now() - last < 10 * 60_000 && this.state.status !== 'wartet') return this.state;
+    if (!force && Date.now() - last < 60_000 && this.state.status !== 'wartet') return this.state;
     this.running = true;
     try {
       const l = await latest(this.cfg);
