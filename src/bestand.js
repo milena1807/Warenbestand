@@ -55,8 +55,15 @@ export function prepareReview(extract, articles, maps) {
     if (byCode) return { ...l, articleId: byCode, factor: Number(l.factor) > 0 ? Number(l.factor) : guessFactor(l.name), state: 'code', remember: true };
     if (isCost(l.name)) return { ...l, articleId: 'ignore', state: 'cost', remember: false };
     const g = l.gtin && articles.find((a) => a.gtin && a.gtin === l.gtin);
-    const s = g || (l.suggestedArticleNumber && byNo.get(nz(l.suggestedArticleNumber))) || bestArticle(articles, l.name, 0.6)?.article;
+    let s = g || (l.suggestedArticleNumber && byNo.get(nz(l.suggestedArticleNumber))) || bestArticle(articles, String(l.name || '').replace(ASIN_RE, ' '), 0.6)?.article;
+    // Name passt, aber der Artikel hat eine andere ASIN: eher ein anderes Produkt -> neuer Artikel, Treffer nur als Hinweis
+    let nameMatch = null;
+    if (s && l.asin && (s.codes || []).some((c) => /^B0[A-Z0-9]{8}$/.test(c)) && !(s.codes || []).includes(l.asin)) {
+      nameMatch = s.id;
+      s = null;
+    }
     return {
+      nameMatch,
       ...l,
       articleId: s ? s.id : 'new',
       factor: Number(l.factor) > 0 ? Number(l.factor) : guessFactor(l.name),
@@ -312,15 +319,18 @@ export function openNames(data, startDatum) {
   const pendingNew = [];
   const cleanTitle = (n) => n.replace(ASIN_RE, '').replace(/\s+/g, ' ').replace(/[\s,;:–-]+$/, '').trim() || n;
   for (const e of list) {
-    const b = bestArticle(data.articles, e.name);
+    const b = bestArticle(data.articles, cleanTitle(e.name));
     const byCode = e.codes.map((c) => idx.get(c)).find(Boolean);
+    const asins = e.codes.filter((c) => /^B0[A-Z0-9]{8}$/.test(c));
+    const otherAsin = b && asins.length && (b.article.codes || []).some((c) => /^B0[A-Z0-9]{8}$/.test(c)) && !asins.some((c) => (b.article.codes || []).includes(c));
     if (byCode) e.suggestion = { type: 'existing', articleId: byCode, score: 'gleiche Nummer' };
     else if (isNoGoods(e.name)) e.suggestion = { type: 'ignore' };
-    else if (b) e.suggestion = { type: 'existing', articleId: b.article.id, score: Math.round(b.score * 100) };
+    else if (b && !otherAsin) e.suggestion = { type: 'existing', articleId: b.article.id, score: Math.round(b.score * 100) };
     else {
       // ähnliche neue Bezeichnung weiter oben: gleicher neuer Artikel
       const g = pendingNew.find((p) => p.codes.some((c) => e.codes.includes(c))) || pendingNew.find((p) => similarity(p.name, e.name) >= 0.75);
       e.suggestion = g ? { type: 'new', title: g.suggestion.title, groupWith: g.name } : { type: 'new', title: cleanTitle(e.name) };
+      if (otherAsin) e.suggestion.nameMatch = b.article.id;
       if (!g) pendingNew.push(e);
     }
   }
@@ -350,8 +360,11 @@ export function mapName(data, { key, name, target, title, unitName, codes }) {
   let articleId = target;
   if (target === 'new') {
     const t = String(title || name || '').trim();
-    const same = (data.ownArticles || []).find((a) => nz(a.title) === nz(t));
-    articleId = same ? same.id : createArticle(data, { title: t, unitName }).id;
+    const myAsins = parseCodes(codes).filter((c) => /^B0[A-Z0-9]{8}$/.test(c));
+    const clash = (a) => myAsins.length && (a.codes || []).some((c) => /^B0[A-Z0-9]{8}$/.test(c)) && !myAsins.some((c) => a.codes.includes(c));
+    const same = (data.ownArticles || []).find((a) => nz(a.title) === nz(t) && !clash(a));
+    const taken = (data.ownArticles || []).some((a) => nz(a.title) === nz(t));
+    articleId = same ? same.id : createArticle(data, { title: taken && myAsins.length ? `${t} (${myAsins[0]})` : t, unitName }).id;
   }
   else if (target !== 'ignore' && !data.articles.some((a) => a.id === target)) throw new Error('Artikel nicht gefunden.');
   data.saleMaps = data.saleMaps || {};
@@ -386,7 +399,7 @@ export function applyAllNames(data, startDatum, { threshold = 0.75 } = {}) {
       res.mapped++;
       continue;
     }
-    const b = bestArticle(data.articles, e.name, threshold);
+    const b = e.suggestion.nameMatch ? null : bestArticle(data.articles, String(e.name).replace(ASIN_RE, ' '), threshold);
     if (b) {
       mapName(data, { key: e.key, name: e.name, target: b.article.id, codes: e.codes });
       res.mapped++;

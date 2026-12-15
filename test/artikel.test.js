@@ -178,3 +178,27 @@ test('Amazon-Rechnung: ASIN als Art.-Nr. wird erkannt, Envío ist Versand, Unbek
   const rv2 = prepareReview({ supplier: 'Amazon EU', lines: [{ name: 'anderer Name', artNo: 'B0F29LXJFK', quantity: 1, factor: 1 }] }, d.articles, d.maps);
   assert.equal(rv2.lines[0].state, 'code');
 });
+
+test('Name passt, ASIN nicht: neuer Artikel vorgeschlagen, Treffer als Hinweis', async () => {
+  const { prepareReview, createArticle } = await import('../src/bestand.js');
+  const d = data();
+  const fan = createArticle(d, { title: 'Shark Ventilator grau', unitName: 'Stück', codes: 'B0F29LXJFK' });
+  const rv = prepareReview({ supplier: 'A', lines: [{ name: 'Shark Ventilator grau', artNo: 'B0OTHER001', quantity: 1, factor: 1 }, { name: 'Shark Ventilator grau', artNo: '', quantity: 1, factor: 1 }] }, d.articles, []);
+  assert.equal(rv.lines[0].articleId, 'new');
+  assert.equal(rv.lines[0].nameMatch, fan.id);
+  assert.equal(rv.lines[1].articleId, fan.id, 'ohne ASIN zählt der Name');
+  d.sales.r9 = { id: 'r9', kind: 'invoice', voucherNumber: 'RE-9', date: '2026-03-03', status: 'paid', contactName: 'X', lineItems: [cu('Shark Ventilator grau B0OTHER001', 1)] };
+  const e = openNames(d, '2026-01-01').find((x) => /Shark/.test(x.name));
+  assert.equal(e.suggestion.type, 'new');
+  assert.equal(e.suggestion.nameMatch, fan.id);
+});
+
+test('Gleicher Name, andere ASIN: eigener Artikel statt Zusammenlegen', async () => {
+  const { createArticle } = await import('../src/bestand.js');
+  const d = data();
+  const fan = createArticle(d, { title: 'Shark Ventilator grau', unitName: 'Stück', codes: 'B0F29LXJFK' });
+  mapName(d, { key: 'x', name: 'Shark Ventilator grau B0OTHER001', target: 'new', title: 'Shark Ventilator grau', codes: ['B0OTHER001'] });
+  const neu = d.ownArticles.find((a) => (a.codes || []).includes('B0OTHER001'));
+  assert.ok(neu && neu.id !== fan.id);
+  assert.equal(neu.title, 'Shark Ventilator grau (B0OTHER001)');
+});
