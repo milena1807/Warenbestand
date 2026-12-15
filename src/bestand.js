@@ -18,7 +18,7 @@ export const today = () => {
 // Ausgangsbelege: Entwürfe und stornierte Belege zählen nicht
 export const SALE_COUNTS = (s) => !['draft', 'voided'].includes(s.status);
 
-export const isCost = (n) => /fracht|transport|versand|porto|pfand|maut|pauschal|verpackungskosten|mindermengen/i.test(n || '');
+export const isCost = (n) => /fracht|transport|versand|porto|pfand|maut|pauschal|verpackungskosten|mindermengen|env[ií]o|shipping|delivery|livraison|frais de port|spedizione|spese di|verzendkosten/i.test(n || '');
 
 export function guessFactor(name) {
   const n = String(name);
@@ -45,7 +45,10 @@ export function prepareReview(extract, articles, maps) {
   const byNo = new Map(articles.map((a) => [nz(a.articleNumber), a]));
   const idx = codeIndex({ articles });
   const kind = extract.docType === 'creditnote' ? 'price' : 'invoice';
-  const lines = extract.lines.map((l) => {
+  const lines = extract.lines.map((l0) => {
+    // ASIN steht bei Amazon-Rechnungen oft als Artikelnummer
+    const asinIn = (v) => (String(v || '').toUpperCase().match(/\bB0[A-Z0-9]{8}\b/) || [])[0];
+    const l = { ...l0, asin: normCode(l0.asin) || asinIn(l0.artNo) || asinIn(l0.name) || '' };
     const m = findMap(maps, extract.supplier, l);
     if (m) return { ...l, articleId: m.articleId, factor: m.factor, state: 'auto', remember: false };
     const byCode = codeMatch(idx, { asin: l.asin, gtin: l.gtin, artNo: l.artNo, name: l.name });
@@ -55,7 +58,7 @@ export function prepareReview(extract, articles, maps) {
     const s = g || (l.suggestedArticleNumber && byNo.get(nz(l.suggestedArticleNumber))) || bestArticle(articles, l.name, 0.6)?.article;
     return {
       ...l,
-      articleId: s ? s.id : '',
+      articleId: s ? s.id : 'new',
       factor: Number(l.factor) > 0 ? Number(l.factor) : guessFactor(l.name),
       state: s ? 'suggest' : 'none',
       remember: true,
@@ -74,9 +77,20 @@ export function book(data, input, { auto = false } = {}) {
   let learned = 0;
   for (const l of input.lines || []) {
     if (!l.articleId) throw new Error('Jede Position braucht einen Artikel oder „ignorieren“.');
+    // ASIN/EAN der Lieferantenposition (oder von Hand eingetragen) am Artikel speichern
+    const lineCodesNew = l.articleId === 'new' && l.newCodes !== undefined ? parseCodes(l.newCodes) : parseCodes([l.asin, l.gtin].filter(Boolean));
     if (l.articleId === 'new') {
-      l.articleId = createArticle(data, { title: l.newTitle || l.name, unitName: l.newUnit || 'Stück' }).id;
+      const idx0 = codeIndex(data);
+      l.articleId = createArticle(data, { title: l.newTitle || l.name, unitName: l.newUnit || 'Stück', codes: lineCodesNew.filter((c) => !idx0.has(c)) }).id;
       articleIds.add(l.articleId);
+    } else if (lineCodesNew.length && kind !== 'price') {
+      const own = (data.ownArticles || []).find((a) => a.id === l.articleId);
+      const idx0 = codeIndex(data);
+      const free = lineCodesNew.filter((c) => !idx0.has(c));
+      if (own && free.length) {
+        own.codes = parseCodes([...(own.codes || []), ...free]);
+        refreshArticles(data);
+      }
     }
     const isIgnore = l.articleId === 'ignore';
     if (!isIgnore && !articleIds.has(l.articleId)) throw new Error(`Unbekannter Artikel bei „${l.name}“.`);
@@ -190,7 +204,7 @@ export function addCorrection(data, startDatum, { articleId, counted, date, note
 
 const spaced = (s) => nz(s).replace(/(\d)([a-z])/g, '$1 $2').replace(/([a-z])(\d)/g, '$1 $2');
 export const saleKey = (name) => spaced(name);
-export const isNoGoods = (n) => /versand|porto|fracht|lieferung|liefergebuehr|rabatt|nachlass|skonto|gutschein|pfand|verpackung|anzahlung|gebuehr|zuschlag|trinkgeld|rundung/i.test(nz(n));
+export const isNoGoods = (n) => /versand|porto|fracht|lieferung|liefergebuehr|env.?i?o\b|shipping|livraison|spedizione|verzend|rabatt|descuento|discount|nachlass|skonto|gutschein|pfand|verpackung|anzahlung|gebuehr|zuschlag|trinkgeld|rundung/i.test(nz(n));
 
 export function refreshArticles(data) {
   const own = (data.ownArticles || []).map((a) => ({ ...a, source: 'eigen' }));
@@ -320,7 +334,10 @@ export function createArticle(data, { title, unitName, codes }) {
   if (!title) throw new Error('Bitte eine Bezeichnung für den Artikel eingeben.');
   data.ownArticles = data.ownArticles || [];
   const n = data.ownArticles.reduce((m, a) => Math.max(m, Number(String(a.articleNumber).replace(/\D/g, '')) || 0), 0) + 1;
-  const a = { id: 'eigen-' + newId(), articleNumber: 'A-' + String(n).padStart(4, '0'), title, unitName: String(unitName || 'Stück').trim() || 'Stück', gtin: '', codes: parseCodes(codes), createdAt: new Date().toISOString() };
+  const list = parseCodes(codes);
+  const idx = codeIndex(data);
+  for (const c of list) if (idx.has(c)) throw new Error(`Die Nummer ${c} gehört schon zu „${data.articles.find((x) => x.id === idx.get(c))?.title}“.`);
+  const a = { id: 'eigen-' + newId(), articleNumber: 'A-' + String(n).padStart(4, '0'), title, unitName: String(unitName || 'Stück').trim() || 'Stück', gtin: '', codes: list, createdAt: new Date().toISOString() };
   data.ownArticles.push(a);
   refreshArticles(data);
   return a;

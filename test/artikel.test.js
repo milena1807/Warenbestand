@@ -144,3 +144,37 @@ test('Warnung bei Bestand unter 0 immer, Mindestbestand nur wenn eingeschaltet',
   d.settings.useMins = true;
   assert.equal((await notifyLow({ store, cfg }))[0].id, honey.id);
 });
+
+test('Wareneingang buchen: ASIN/EAN landet beim neuen oder gewählten Artikel', async () => {
+  const { book, createArticle } = await import('../src/bestand.js');
+  const d = data();
+  book(d, { supplier: 'S', kind: 'invoice', lines: [
+    { name: 'Teekanne 1L', asin: 'B0TEEKAN01', gtin: '', quantity: 2, factor: 1, articleId: 'new', newTitle: 'Teekanne', state: 'none', remember: true },
+    { name: 'Tasse', asin: '', gtin: '', quantity: 1, factor: 1, articleId: 'new', newTitle: 'Tasse', newCodes: 'B0TASSE001', state: 'none', remember: true },
+  ] });
+  assert.deepEqual(d.ownArticles.find((a) => a.title === 'Teekanne').codes, ['B0TEEKAN01']);
+  assert.deepEqual(d.ownArticles.find((a) => a.title === 'Tasse').codes, ['B0TASSE001']);
+  const k = createArticle(d, { title: 'Kanne', unitName: 'Stück' });
+  book(d, { supplier: 'T', kind: 'invoice', lines: [{ name: 'Kanne XL', asin: 'B0KANNE001', quantity: 1, factor: 1, articleId: k.id, state: 'suggest', remember: true }] });
+  assert.deepEqual(d.ownArticles.find((a) => a.id === k.id).codes, ['B0KANNE001']);
+  assert.throws(() => createArticle(d, { title: 'X', codes: 'b0kanne001' }), /gehört schon/);
+});
+
+test('Amazon-Rechnung: ASIN als Art.-Nr. wird erkannt, Envío ist Versand, Unbekanntes wird neuer Artikel mit ASIN', async () => {
+  const { prepareReview, book, isNoGoods } = await import('../src/bestand.js');
+  const d = data();
+  const ex = { supplier: 'Amazon', lines: [
+    { name: 'Shark FlexBreeze HydroGo, ventilador portátil, Gris FA050EU', artNo: 'B0F29LXJFK', gtin: '', quantity: 2, unit: 'Stk', factor: 1 },
+    { name: 'Envío', artNo: '', gtin: '', quantity: 1, unit: 'Stk', factor: 1 },
+  ] };
+  const rv = prepareReview(ex, d.articles, d.maps);
+  assert.equal(rv.lines[0].asin, 'B0F29LXJFK');
+  assert.equal(rv.lines[0].articleId, 'new');
+  assert.equal(rv.lines[1].state, 'cost');
+  assert.ok(isNoGoods('Envío'));
+  book(d, { ...rv, supplier: 'Amazon', lines: rv.lines.map((l, i) => (i === 0 ? { ...l, newTitle: 'Shark Ventilator' } : l)) });
+  assert.deepEqual(d.ownArticles.find((a) => a.title === 'Shark Ventilator').codes, ['B0F29LXJFK']);
+  // nächste Rechnung: über ASIN erkannt
+  const rv2 = prepareReview({ supplier: 'Amazon EU', lines: [{ name: 'anderer Name', artNo: 'B0F29LXJFK', quantity: 1, factor: 1 }] }, d.articles, d.maps);
+  assert.equal(rv2.lines[0].state, 'code');
+});
