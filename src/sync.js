@@ -24,8 +24,9 @@ export async function syncAll({ store, cfg, lex, ki, progress = () => {} }) {
   for (const v of salesList) {
     i++;
     const known = data.sales[v.id];
-    const entry = { id: v.id, kind: v.voucherType, voucherNumber: v.voucherNumber || '', date: day(v.voucherDate), status: v.voucherStatus, contactName: v.contactName || '', updatedDate: v.updatedDate };
-    if (known && known.updatedDate === v.updatedDate && known.lineItems) continue;
+    const entry = { id: v.id, kind: v.voucherType, voucherNumber: v.voucherNumber || '', date: day(v.voucherDate), status: v.voucherStatus, contactName: v.contactName || '', updatedDate: v.updatedDate, fmt: 2 };
+    // fmt 2: Positionen mit Beschreibung (für ASIN/Artikelnummer) – ältere Einträge einmal neu holen
+    if (known && known.updatedDate === v.updatedDate && known.lineItems && (known.fmt === 2 || !known.lineItems.length || v.voucherStatus === 'draft' || v.voucherStatus === 'voided')) continue;
     if (v.voucherStatus === 'draft' || v.voucherStatus === 'voided') {
       data.sales[v.id] = { ...entry, lineItems: known?.lineItems || null };
       continue;
@@ -34,7 +35,7 @@ export async function syncAll({ store, cfg, lex, ki, progress = () => {} }) {
     const d = v.voucherType === 'creditnote' ? await lex.creditNote(v.id) : await lex.invoice(v.id);
     data.sales[v.id] = {
       ...entry,
-      lineItems: (d.lineItems || []).map((l) => ({ id: l.id || null, type: l.type, name: l.name || '', quantity: Number(l.quantity) || 0, unitName: l.unitName || '' })),
+      lineItems: (d.lineItems || []).map((l) => ({ id: l.id || null, type: l.type, name: l.name || '', description: String(l.description || '').slice(0, 500), quantity: Number(l.quantity) || 0, unitName: l.unitName || '' })),
     };
     sum.salesUpdated++;
     if (sum.salesUpdated % 20 === 0) store.save();
@@ -103,9 +104,12 @@ export async function readPurchase({ p, lex, ki, data }) {
   const files = Array.isArray(v.files) ? v.files : [];
   if (!p.contactName && v.contactName) p.contactName = v.contactName;
   if (!files.length) throw new Error('Kein PDF am Beleg in Lexware.');
-  const fileId = typeof files[0] === 'string' ? files[0] : files[0]?.id || files[0]?.documentFileId;
-  const f = await lex.file(fileId);
-  const ex = await ki.extract({ buffer: f.buffer, contentType: f.contentType, articles: data.articles, fallbackDate: p.date || today() });
+  // Alle Dateien des Belegs (z. B. zwei einzeln hochgeladene Seiten) zusammen auslesen
+  const ids = files.map((f) => (typeof f === 'string' ? f : f?.id || f?.documentFileId)).filter(Boolean).slice(0, 10);
+  const docs = [];
+  for (const id of ids) docs.push(await lex.file(id));
+  p.fileCount = docs.length;
+  const ex = await ki.extract({ files: docs.map((f) => ({ buffer: f.buffer, contentType: f.contentType })), articles: data.articles, fallbackDate: p.date || today() });
   if (p.kind === 'purchasecreditnote' && ex.docType === 'invoice') ex.docType = 'creditnote';
   if (!ex.supplier || ex.supplier === 'Unbekannter Lieferant') ex.supplier = p.contactName || ex.supplier;
   if (!ex.invoiceNumber) ex.invoiceNumber = p.voucherNumber;

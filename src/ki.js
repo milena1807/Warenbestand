@@ -4,9 +4,10 @@ import Anthropic from '@anthropic-ai/sdk';
 const LINE = {
   type: 'object',
   additionalProperties: false,
-  required: ['artNo', 'gtin', 'name', 'quantity', 'unit', 'factor', 'suggestedArticleNumber'],
+  required: ['artNo', 'gtin', 'asin', 'name', 'quantity', 'unit', 'factor', 'suggestedArticleNumber'],
   properties: {
     artNo: { type: 'string', description: 'Artikelnummer des Lieferanten, "" wenn keine' },
+    asin: { type: 'string', description: 'Amazon-ASIN (z. B. B0ABC12345), "" wenn keine' },
     gtin: { type: 'string', description: 'EAN/GTIN, "" wenn keine' },
     name: { type: 'string' },
     quantity: { type: 'number', description: 'berechnete Menge in der Einheit der Rechnung' },
@@ -29,20 +30,24 @@ export const SCHEMA = {
   },
 };
 
+const articleList = (articles) =>
+  articles.map((a) => `${a.articleNumber}: ${a.title} (${a.unitName || ''})${a.codes?.length ? ' [Nummern: ' + a.codes.join(', ') + ']' : ''}`).join('\n') || '(noch keine)';
+
 export function buildPrompt(articles) {
   return `Du liest einen Eingangsbeleg eines deutschen Händlers aus (Lieferantenrechnung oder Lieferanten-Gutschrift). Antworte nur mit dem JSON nach dem vorgegebenen Schema.
 
 Regeln:
 - docType: "invoice" für eine Rechnung über Handelsware, "creditnote" für eine Gutschrift oder Rechnungskorrektur des Lieferanten, "keineWare" wenn der Beleg keine Handelsware betrifft (z. B. Miete, Strom, Telefon, Software, Versicherung, Werbung, Tanken, Bewirtung, Büromaterial). Bei "keineWare" ist lines leer.
 - lines: nur echte Rechnungspositionen, keine Summen-, Rabatt-Summen- oder Steuerzeilen. Fracht, Versand, Porto, Pfand und Pauschalen als eigene Position aufnehmen.
-- artNo: Artikelnummer des Lieferanten, sonst "". gtin: EAN/GTIN nur Ziffern, sonst "".
+- Der Beleg kann mehrere Seiten oder mehrere Dateien haben. Lies ALLE Seiten vollständig: Positionen stehen oft auch auf Seite 2 und später (nach „Übertrag“). Keine Position auslassen, keine doppelt aufnehmen.
+- artNo: Artikel- oder Produktnummer des Lieferanten, sonst "". gtin: EAN/GTIN nur Ziffern, sonst "". asin: Amazon-ASIN, sonst "".
 - quantity: berechnete Menge in der Einheit der Rechnung (bei Gutschriften positiv).
 - factor: wie viele Verkaufseinheiten (Stück, Flasche, Glas, Packung) in einer berechneten Einheit stecken, z. B. "Karton 12" -> 12, "6 x 0,75 l" -> 6, sonst 1.
 - suggestedArticleNumber: die passende Artikelnummer aus der Liste der eigenen Artikel, nur wenn sie sicher passt, sonst "". Bei Fracht/Versand immer "".
 - date: Rechnungsdatum als YYYY-MM-DD.
 
 Eigene Artikel (Artikelnummer: Bezeichnung (Einheit)):
-${articles.map((a) => `${a.articleNumber}: ${a.title} (${a.unitName || ''})`).join('\n') || '(noch keine)'}`;
+${articleList(articles)}`;
 }
 
 export function normalize(d, fallbackDate) {
@@ -54,6 +59,7 @@ export function normalize(d, fallbackDate) {
     date: /^\d{4}-\d{2}-\d{2}$/.test(d?.date || '') ? d.date : fallbackDate,
     lines: lines.map((l) => ({
       artNo: String(l.artNo || '').trim(),
+      asin: String(l.asin || '').trim().toUpperCase(),
       gtin: String(l.gtin || '').replace(/\D/g, ''),
       name: String(l.name || '').trim(),
       quantity: Number(l.quantity) || 0,
@@ -71,35 +77,101 @@ export class Ki {
     this.client = new Anthropic({ apiKey, ...(baseURL ? { baseURL } : {}) });
   }
 
-  async extract({ buffer, contentType, articles, fallbackDate }) {
-    const ct = (contentType || '').split(';')[0].trim().toLowerCase();
-    let fileBlock;
-    if (ct.startsWith('image/') && ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(ct)) {
-      fileBlock = { type: 'image', source: { type: 'base64', media_type: ct, data: buffer.toString('base64') } };
-    } else if (ct === 'application/pdf' || buffer.subarray(0, 5).toString() === '%PDF-') {
-      fileBlock = { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: buffer.toString('base64') } };
-    } else {
-      throw new Error(`Dateiformat ${ct || 'unbekannt'} kann nicht ausgelesen werden (nur PDF oder Bild).`);
-    }
-
-    const res = await this.client.beta.messages.create({
+  // files: [{ buffer, contentType }] – alle Dateien/Seiten eines Belegs in einer Anfrage
+  async #ask(files, prompt, schema) {
+    const blocks = files.map(({ buffer, contentType }) => fileBlock(buffer, contentType));
+    return this.client.beta.messages.create({
       model: this.model,
       max_tokens: 16000,
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
-      output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
-      messages: [{ role: 'user', content: [fileBlock, { type: 'text', text: buildPrompt(articles) }] }],
+      output_config: { effort: 'medium', format: { type: 'json_schema', schema } },
+      messages: [{ role: 'user', content: [...blocks, { type: 'text', text: prompt }] }],
     });
-
-    if (res.stop_reason === 'refusal') throw new Error('Die KI hat die Auslesung abgelehnt.');
-    if (res.stop_reason === 'max_tokens') throw new Error('Beleg zu lang für eine Auslesung.');
-    const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-    let parsed;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      throw new Error('Antwort der KI war kein gültiges JSON.');
-    }
-    return { ...normalize(parsed, fallbackDate), usage: { input: res.usage?.input_tokens || 0, output: res.usage?.output_tokens || 0 } };
   }
+
+  async extract({ buffer, contentType, files, articles, fallbackDate }) {
+    const res = await this.#ask(files || [{ buffer, contentType }], buildPrompt(articles), SCHEMA);
+    return { ...normalize(parseAnswer(res), fallbackDate), usage: usage(res) };
+  }
+
+  // Eigene, alte Ausgangsrechnung (nicht aus Lexware) auslesen
+  async extractSale({ files, articles, fallbackDate }) {
+    const res = await this.#ask(files, buildSalePrompt(articles), SALE_SCHEMA);
+    return { ...normalizeSale(parseAnswer(res), fallbackDate), usage: usage(res) };
+  }
+}
+
+function fileBlock(buffer, contentType) {
+  const ct = (contentType || '').split(';')[0].trim().toLowerCase();
+  if (['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(ct)) return { type: 'image', source: { type: 'base64', media_type: ct, data: buffer.toString('base64') } };
+  if (ct === 'application/pdf' || buffer.subarray(0, 5).toString() === '%PDF-') return { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: buffer.toString('base64') } };
+  throw new Error(`Dateiformat ${ct || 'unbekannt'} kann nicht ausgelesen werden (nur PDF oder Bild).`);
+}
+
+const usage = (res) => ({ input: res.usage?.input_tokens || 0, output: res.usage?.output_tokens || 0 });
+
+function parseAnswer(res) {
+  if (res.stop_reason === 'refusal') throw new Error('Die KI hat die Auslesung abgelehnt.');
+  if (res.stop_reason === 'max_tokens') throw new Error('Beleg zu lang für eine Auslesung.');
+  const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error('Antwort der KI war kein gültiges JSON.');
+  }
+}
+
+// ---- Alte Ausgangsrechnungen
+export const SALE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['docType', 'customer', 'invoiceNumber', 'date', 'lines'],
+  properties: {
+    docType: { type: 'string', enum: ['invoice', 'creditnote'] },
+    customer: { type: 'string' },
+    invoiceNumber: { type: 'string' },
+    date: { type: 'string', description: 'YYYY-MM-DD' },
+    lines: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['artNo', 'gtin', 'asin', 'name', 'quantity', 'unit'],
+        properties: { artNo: { type: 'string' }, gtin: { type: 'string' }, asin: { type: 'string' }, name: { type: 'string' }, quantity: { type: 'number' }, unit: { type: 'string' } },
+      },
+    },
+  },
+};
+
+export function buildSalePrompt(articles) {
+  return `Du liest eine Ausgangsrechnung (oder Gutschrift) eines deutschen Händlers an seinen Kunden aus. Antworte nur mit dem JSON nach dem vorgegebenen Schema.
+
+Regeln:
+- Lies ALLE Seiten vollständig; Positionen stehen oft auch auf Seite 2 und später. Keine Position auslassen, keine doppelt.
+- docType: "creditnote" bei Gutschrift/Rechnungskorrektur/Storno, sonst "invoice".
+- customer: Name des Kunden (Rechnungsempfänger). invoiceNumber: Rechnungsnummer. date: Rechnungsdatum YYYY-MM-DD.
+- lines: nur echte Positionen, keine Summen- oder Steuerzeilen. Versand, Rabatt usw. als eigene Position aufnehmen.
+- name: Positionsbezeichnung genau wie auf der Rechnung. quantity: Menge (bei Gutschriften positiv). unit: Einheit.
+- artNo: Artikel- oder Produktnummer, sonst "". gtin: EAN nur Ziffern, sonst "". asin: Amazon-ASIN, sonst "".
+
+Bekannte eigene Artikel (zur Orientierung bei Nummern):
+${articleList(articles)}`;
+}
+
+export function normalizeSale(d, fallbackDate) {
+  return {
+    docType: d?.docType === 'creditnote' ? 'creditnote' : 'invoice',
+    customer: String(d?.customer || '').trim(),
+    invoiceNumber: String(d?.invoiceNumber || '').trim(),
+    date: /^\d{4}-\d{2}-\d{2}$/.test(d?.date || '') ? d.date : fallbackDate,
+    lines: (Array.isArray(d?.lines) ? d.lines : []).map((l) => ({
+      artNo: String(l.artNo || '').trim(),
+      gtin: String(l.gtin || '').replace(/\D/g, ''),
+      asin: String(l.asin || '').trim().toUpperCase(),
+      name: String(l.name || '').trim(),
+      quantity: Number(l.quantity) || 0,
+      unit: String(l.unit || ''),
+    })).filter((l) => l.name),
+  };
 }

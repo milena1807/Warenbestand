@@ -8,7 +8,7 @@ import { Store } from './store.js';
 import { Lexware } from './lexware.js';
 import { Ki } from './ki.js';
 import { syncAll, readPurchase, notifyLow } from './sync.js';
-import { prepareReview, book, cancelReceipt, stock, addCorrection, SALE_COUNTS, today, openNames, mapName, applyAllNames, createArticle, updateArticle, mergeArticles, deleteArticle, saleArticle } from './bestand.js';
+import { prepareReview, book, cancelReceipt, stock, addCorrection, SALE_COUNTS, today, openNames, mapName, applyAllNames, createArticle, updateArticle, mergeArticles, deleteArticle, saleArticle, codeIndex, previewSale, addManualSale, deleteManualSale } from './bestand.js';
 import { discord } from './discord.js';
 import { Updater } from './update.js';
 
@@ -60,7 +60,7 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
   function state() {
     const d = data();
     const st = stock(d, cfg.startDatum);
-    const sales = Object.values(d.sales).filter((s) => s.date >= cfg.startDatum).sort((a, b) => (a.date < b.date ? 1 : -1));
+    const sales = Object.values(d.sales).filter((s) => s.date >= cfg.startDatum || s.source === 'pdf').sort((a, b) => (a.date < b.date ? 1 : -1));
     const purchases = Object.values(d.purchases).sort((a, b) => (a.date < b.date ? 1 : -1));
     return {
       config: configStatus(cfg),
@@ -70,7 +70,10 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
       lastFetch: d.lastFetch,
       settings: { autoBook: d.settings.autoBook, cnMode: d.settings.cnMode },
       articles: st.map(({ mv, ...a }) => ({ ...a, mv })),
-      sales: sales.slice(0, 400).map((x) => ({ ...x, lineItems: x.lineItems && x.lineItems.map((l) => ({ ...l, articleId: saleArticle(d, l) ?? null })) })),
+      sales: (() => {
+        const idx = codeIndex(d);
+        return sales.slice(0, 400).map((x) => ({ ...x, beforeStart: x.date < cfg.startDatum, lineItems: x.lineItems && x.lineItems.map((l) => ({ ...l, articleId: saleArticle(d, l, idx) ?? null })) }));
+      })(),
       salesTotal: sales.length,
       salesCounted: sales.filter(SALE_COUNTS).length,
       purchases: purchases.map((p) => ({ ...p, review: p.extract && p.status !== 'keineWare' ? prepareReview(p.extract, d.articles, d.maps) : null })),
@@ -158,7 +161,7 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
     'POST /api/purchase/retry': async (b) => {
       const p = data().purchases[b.id];
       if (!p) throw httpError(404, 'Beleg nicht gefunden.');
-      if (p.status === 'gebucht') throw httpError(409, 'Beleg ist schon gebucht.');
+      if (p.status === 'gebucht') throw httpError(409, 'Beleg ist schon gebucht. Erst die Buchung stornieren.');
       try {
         await readPurchase({ p, lex: makeLex(), ki: makeKi(), data: data() });
       } catch (e) {
@@ -170,6 +173,12 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
       store.save();
       return { ok: true };
     },
+    'POST /api/sale/manual': async (b) => {
+      const s = await wrap(() => addManualSale(data(), b));
+      store.log(`Alte Rechnung erfasst: ${s.voucherNumber} ${s.contactName} (${s.lineItems.length} Positionen)`);
+      return s;
+    },
+    'POST /api/sale/delete': async (b) => wrap(() => deleteManualSale(data(), b)),
     'POST /api/map/update': (b) => {
       const m = data().maps[b.index];
       if (!m) throw httpError(404, 'Zuordnung nicht gefunden.');
@@ -231,6 +240,13 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
     return { extract: ex, review: prepareReview(ex, data().articles, data().maps) };
   }
 
+  async function uploadSale(req) {
+    const buf = await readBody(req, 30 * 1024 * 1024);
+    const ex = await makeKi().extractSale({ files: [{ buffer: buf, contentType: req.headers['content-type'] }], articles: data().articles, fallbackDate: today() });
+    store.log(`Alte Rechnung ausgelesen: ${ex.invoiceNumber} ${ex.customer}`);
+    return { extract: previewSale(data(), ex), beforeStart: ex.date < cfg.startDatum, startDatum: cfg.startDatum };
+  }
+
   const indexHtml = () => fs.readFileSync(path.join(ROOT, 'public', 'index.html'));
 
   const server = http.createServer(async (req, res) => {
@@ -245,6 +261,7 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
       }
       if (req.method === 'POST' && req.headers['x-warenbestand'] !== '1') return send(res, 403, { error: 'Anfrage abgelehnt.' });
       if (req.method === 'POST' && url.pathname === '/api/upload') return send(res, 200, await uploadPdf(req));
+      if (req.method === 'POST' && url.pathname === '/api/sale-upload') return send(res, 200, await uploadSale(req));
       const fn = routes[`${req.method} ${url.pathname}`];
       if (!fn) return send(res, 404, { error: 'Nicht gefunden.' });
       const body = req.method === 'POST' ? JSON.parse((await readBody(req, 2 * 1024 * 1024)).toString('utf8') || '{}') : {};

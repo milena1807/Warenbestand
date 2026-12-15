@@ -70,3 +70,42 @@ test('Zusammenführen, Löschen, Wareneingang mit neuem Artikel', () => {
   assert.equal(d.maps[0].articleId, w.id);
   assert.equal(stock(d, '2026-01-01').find((x) => x.id === w.id).qty, 24);
 });
+
+test('Eindeutige Nummern: ASIN/Art.-Nr. schlägt Bezeichnung, auch bei anderem Namen', async () => {
+  const { updateArticle, createArticle, lineCodes, prepareReview } = await import('../src/bestand.js');
+  const d = data();
+  d.sales.r4 = { id: 'r4', kind: 'invoice', voucherNumber: 'RE-4', date: '2026-03-01', status: 'paid', contactName: 'E', lineItems: [cu('Schneidebrett Bambus B0XYZ98765', 1), { id: null, type: 'custom', name: 'Brett', description: 'ASIN: B0XYZ98765', quantity: 2, unitName: 'Stück' }] };
+  // Nummer im Namen wird beim Zuordnen automatisch gemerkt
+  const e = openNames(d, '2026-01-01').find((x) => /Schneidebrett/.test(x.name));
+  assert.deepEqual(e.codes, ['B0XYZ98765']);
+  mapName(d, { key: e.key, name: e.name, target: 'new', title: 'Schneidebrett Bambus', codes: e.codes });
+  const a = d.ownArticles.find((x) => x.title === 'Schneidebrett Bambus');
+  assert.deepEqual(a.codes, ['B0XYZ98765']);
+  // „Brett“ mit ASIN in der Beschreibung landet ohne Zuordnung beim selben Artikel
+  assert.ok(!openNames(d, '2026-01-01').some((x) => x.name === 'Brett'));
+  assert.equal(stock(d, '2026-01-01').find((x) => x.id === a.id).qty, -3);
+  // Nummer doppelt vergeben geht nicht
+  const b = createArticle(d, { title: 'Anderes', unitName: 'Stück' });
+  assert.throws(() => updateArticle(d, { id: b.id, codes: 'b0xyz98765' }), /gehört schon/);
+  updateArticle(d, { id: b.id, codes: 'ART-77, 4006381333931' });
+  assert.deepEqual(d.ownArticles.find((x) => x.id === b.id).codes, ['ART77', '4006381333931']);
+  // Lieferantenrechnung: Art.-Nr./EAN führen direkt zum Artikel
+  const rv = prepareReview({ supplier: 'L', lines: [{ name: 'Irgendwas', artNo: 'art-77', gtin: '', asin: '', quantity: 1, factor: 0 }, { name: 'X', artNo: '', gtin: '4006381333931', quantity: 1, factor: 0 }] }, d.articles, []);
+  assert.equal(rv.lines[0].articleId, b.id);
+  assert.equal(rv.lines[0].state, 'code');
+  assert.equal(rv.lines[1].articleId, b.id);
+  // Größenangaben sind keine sicheren Nummern
+  assert.deepEqual(lineCodes({ name: 'Olivenöl 500ml' }, { strict: true }), []);
+});
+
+test('Gleiche ASIN bei verschiedenen Bezeichnungen ergibt einen Artikel', () => {
+  const d = data();
+  d.sales.r5 = { id: 'r5', kind: 'invoice', voucherNumber: 'RE-5', date: '2026-03-02', status: 'paid', contactName: 'F', lineItems: [cu('Bambus Brett groß', 3), cu('Schneidebrett Bambus B0XYZ98765', 1), { id: null, type: 'custom', name: 'Küchenbrett', asin: 'B0XYZ98765', quantity: 1, unitName: 'Stück' }] };
+  const open = openNames(d, '2026-01-01');
+  const sb = open.find((e) => /Schneidebrett/.test(e.name));
+  assert.equal(sb.suggestion.groupWith, 'Küchenbrett');
+  applyAllNames(d, '2026-01-01');
+  const withCode = d.ownArticles.filter((a) => (a.codes || []).includes('B0XYZ98765'));
+  assert.equal(withCode.length, 1);
+  assert.equal(stock(d, '2026-01-01').find((x) => x.id === withCode[0].id).qty, -2);
+});

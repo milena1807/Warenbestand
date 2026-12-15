@@ -43,10 +43,13 @@ export function findMap(maps, supplier, l) {
 // Vorschlag für die Prüfmaske: bekannte Zuordnung, sonst GTIN des eigenen Artikels, sonst KI-Vorschlag
 export function prepareReview(extract, articles, maps) {
   const byNo = new Map(articles.map((a) => [nz(a.articleNumber), a]));
+  const idx = codeIndex({ articles });
   const kind = extract.docType === 'creditnote' ? 'price' : 'invoice';
   const lines = extract.lines.map((l) => {
     const m = findMap(maps, extract.supplier, l);
     if (m) return { ...l, articleId: m.articleId, factor: m.factor, state: 'auto', remember: false };
+    const byCode = codeMatch(idx, { asin: l.asin, gtin: l.gtin, artNo: l.artNo, name: l.name });
+    if (byCode) return { ...l, articleId: byCode, factor: Number(l.factor) > 0 ? Number(l.factor) : guessFactor(l.name), state: 'code', remember: true };
     if (isCost(l.name)) return { ...l, articleId: 'ignore', state: 'cost', remember: false };
     const g = l.gtin && articles.find((a) => a.gtin && a.gtin === l.gtin);
     const s = g || (l.suggestedArticleNumber && byNo.get(nz(l.suggestedArticleNumber))) || bestArticle(articles, l.name, 0.6)?.article;
@@ -128,19 +131,20 @@ export function cancelReceipt(data, id) {
 
 export function moves(data, startDatum) {
   const m = [];
+  const idx = codeIndex(data);
   for (const s of Object.values(data.sales)) {
     if (!SALE_COUNTS(s) || s.date < startDatum) continue;
     const isCn = s.kind === 'creditnote';
     if (isCn && data.settings.cnMode[s.id] === 'price') continue;
     for (const l of s.lineItems || []) {
-      const articleId = saleArticle(data, l);
+      const articleId = saleArticle(data, l, idx);
       if (!articleId || articleId === 'ignore') continue;
       m.push({
         date: s.date,
         articleId,
         qty: (isCn ? 1 : -1) * (Number(l.quantity) || 0),
         src: isCn ? 'Gutschrift' : 'Rechnung',
-        ref: `${s.voucherNumber || ''} · ${s.contactName || ''}`,
+        ref: `${s.voucherNumber || ''} · ${s.contactName || ''}${s.source === 'pdf' ? ' (alte Rechnung)' : ''}`,
       });
     }
   }
@@ -195,11 +199,55 @@ export function refreshArticles(data) {
   return data.articles;
 }
 
+// ---- Eindeutige Nummern: ASIN, EAN/GTIN, Artikel- oder Produktnummer
+export const normCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const codeOk = (c) => c.length >= 4 && !/^\d{1,3}$/.test(c);
+export const ASIN_RE = /\bB0[A-Z0-9]{8}\b/g;
+
+export function codeIndex(data) {
+  const idx = new Map();
+  for (const a of data.articles) {
+    for (const c of [...(a.codes || []), a.gtin, a.source === 'lexware' ? a.articleNumber : null]) {
+      const n = normCode(c);
+      if (codeOk(n) && !idx.has(n)) idx.set(n, a.id);
+    }
+  }
+  return idx;
+}
+
+// Nummern, die in einer Position stecken: eigene Felder und Wörter aus Bezeichnung/Beschreibung
+// strict: nur sichere Nummern (eigene Felder, ASIN, EAN) – zum Anzeigen und automatisch Merken
+export function lineCodes(l, { strict = false } = {}) {
+  const out = new Set();
+  for (const c of [l.asin, l.gtin, l.artNo]) {
+    const n = normCode(c);
+    if (codeOk(n)) out.add(n);
+  }
+  const text = `${l.name || ''} ${l.description || ''}`.toUpperCase();
+  for (const m of text.match(ASIN_RE) || []) out.add(m);
+  for (const m of text.match(/\b\d{8}(\d{4,6})?\b/g) || []) if ([8, 12, 13, 14].includes(m.length)) out.add(m);
+  if (strict) return [...out];
+  for (const t of text.split(/[\s,;:()\[\]/|]+/)) {
+    const n = normCode(t);
+    if (codeOk(n) && /\d/.test(n)) out.add(n);
+  }
+  return [...out];
+}
+
+export function codeMatch(idx, l) {
+  if (!idx.size) return null;
+  for (const c of lineCodes(l)) if (idx.has(c)) return idx.get(c);
+  return null;
+}
+
 // Welcher Artikel gehört zu einer Rechnungsposition? undefined = noch nicht zugeordnet
-export function saleArticle(data, l) {
+// Reihenfolge: Lexware-Artikel > eindeutige Nummer (ASIN/EAN/Art.-Nr.) > gemerkte Bezeichnung
+export function saleArticle(data, l, idx = codeIndex(data)) {
   if (l.type === 'text') return 'ignore';
   if (l.type === 'material' && l.id) return l.id;
   if (l.type === 'service' && l.id) return 'ignore';
+  const byCode = codeMatch(idx, l);
+  if (byCode) return byCode;
   const m = data.saleMaps?.[saleKey(l.name)];
   return m ? m.articleId : undefined;
 }
@@ -230,13 +278,15 @@ export function bestArticle(articles, name, threshold = 0.6) {
 
 export function openNames(data, startDatum) {
   const by = new Map();
+  const idx = codeIndex(data);
   for (const s of Object.values(data.sales)) {
     if (!SALE_COUNTS(s) || s.date < startDatum) continue;
     for (const l of s.lineItems || []) {
-      if (saleArticle(data, l) !== undefined || !l.name) continue;
+      if (saleArticle(data, l, idx) !== undefined || !l.name) continue;
       const key = saleKey(l.name);
       if (!key) continue;
-      const e = by.get(key) || { key, name: l.name, count: 0, qty: 0, unitName: l.unitName || '', lastDate: '', examples: [] };
+      const e = by.get(key) || { key, name: l.name, count: 0, qty: 0, unitName: l.unitName || '', lastDate: '', examples: [], codes: [] };
+      for (const c of lineCodes(l, { strict: true })) if (!e.codes.includes(c) && e.codes.length < 5) e.codes.push(c);
       e.count++;
       e.qty += Number(l.quantity) || 0;
       if (s.date > e.lastDate) e.lastDate = s.date;
@@ -246,33 +296,38 @@ export function openNames(data, startDatum) {
   }
   const list = [...by.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'de'));
   const pendingNew = [];
+  const cleanTitle = (n) => n.replace(ASIN_RE, '').replace(/\s+/g, ' ').replace(/[\s,;:–-]+$/, '').trim() || n;
   for (const e of list) {
     const b = bestArticle(data.articles, e.name);
-    if (isNoGoods(e.name)) e.suggestion = { type: 'ignore' };
+    const byCode = e.codes.map((c) => idx.get(c)).find(Boolean);
+    if (byCode) e.suggestion = { type: 'existing', articleId: byCode, score: 'gleiche Nummer' };
+    else if (isNoGoods(e.name)) e.suggestion = { type: 'ignore' };
     else if (b) e.suggestion = { type: 'existing', articleId: b.article.id, score: Math.round(b.score * 100) };
     else {
       // ähnliche neue Bezeichnung weiter oben: gleicher neuer Artikel
-      const g = pendingNew.find((p) => similarity(p.name, e.name) >= 0.75);
-      e.suggestion = g ? { type: 'new', title: g.suggestion.title, groupWith: g.name } : { type: 'new', title: e.name };
+      const g = pendingNew.find((p) => p.codes.some((c) => e.codes.includes(c))) || pendingNew.find((p) => similarity(p.name, e.name) >= 0.75);
+      e.suggestion = g ? { type: 'new', title: g.suggestion.title, groupWith: g.name } : { type: 'new', title: cleanTitle(e.name) };
       if (!g) pendingNew.push(e);
     }
   }
   return list;
 }
 
-export function createArticle(data, { title, unitName }) {
+export const parseCodes = (v) => [...new Set((Array.isArray(v) ? v : String(v || '').split(/[,;\s]+/)).map(normCode).filter(codeOk))];
+
+export function createArticle(data, { title, unitName, codes }) {
   title = String(title || '').trim();
   if (!title) throw new Error('Bitte eine Bezeichnung für den Artikel eingeben.');
   data.ownArticles = data.ownArticles || [];
   const n = data.ownArticles.reduce((m, a) => Math.max(m, Number(String(a.articleNumber).replace(/\D/g, '')) || 0), 0) + 1;
-  const a = { id: 'eigen-' + newId(), articleNumber: 'A-' + String(n).padStart(4, '0'), title, unitName: String(unitName || 'Stück').trim() || 'Stück', gtin: '', createdAt: new Date().toISOString() };
+  const a = { id: 'eigen-' + newId(), articleNumber: 'A-' + String(n).padStart(4, '0'), title, unitName: String(unitName || 'Stück').trim() || 'Stück', gtin: '', codes: parseCodes(codes), createdAt: new Date().toISOString() };
   data.ownArticles.push(a);
   refreshArticles(data);
   return a;
 }
 
 // target: 'ignore' | Artikel-ID | 'new' (mit title/unitName)
-export function mapName(data, { key, name, target, title, unitName }) {
+export function mapName(data, { key, name, target, title, unitName, codes }) {
   key = saleKey(key || name);
   if (!key) throw new Error('Bezeichnung fehlt.');
   let articleId = target;
@@ -284,6 +339,17 @@ export function mapName(data, { key, name, target, title, unitName }) {
   else if (target !== 'ignore' && !data.articles.some((a) => a.id === target)) throw new Error('Artikel nicht gefunden.');
   data.saleMaps = data.saleMaps || {};
   data.saleMaps[key] = { name: name || key, articleId, at: new Date().toISOString() };
+  // Eindeutige Nummern der Bezeichnung (ASIN, EAN, Art.-Nr. aus PDF) am Artikel merken, sofern frei
+  const own = (data.ownArticles || []).find((a) => a.id === articleId);
+  const found = parseCodes([...(codes || []), ...lineCodes({ name }, { strict: true })]);
+  if (own && found.length) {
+    const idx = codeIndex(data);
+    const free = found.filter((c) => !idx.has(c) || idx.get(c) === own.id);
+    if (free.length) {
+      own.codes = parseCodes([...(own.codes || []), ...free]);
+      refreshArticles(data);
+    }
+  }
   return data.saleMaps[key];
 }
 
@@ -296,19 +362,26 @@ export function applyAllNames(data, startDatum, { threshold = 0.75 } = {}) {
       res.ignored++;
       continue;
     }
+    const idx = codeIndex(data);
+    const byCode = e.codes.map((c) => idx.get(c)).find(Boolean);
+    if (byCode) {
+      mapName(data, { key: e.key, name: e.name, target: byCode, codes: e.codes });
+      res.mapped++;
+      continue;
+    }
     const b = bestArticle(data.articles, e.name, threshold);
     if (b) {
-      mapName(data, { key: e.key, name: e.name, target: b.article.id });
+      mapName(data, { key: e.key, name: e.name, target: b.article.id, codes: e.codes });
       res.mapped++;
     } else {
-      mapName(data, { key: e.key, name: e.name, target: 'new', title: e.name, unitName: e.unitName });
+      mapName(data, { key: e.key, name: e.name, target: 'new', title: e.suggestion.title || e.name, unitName: e.unitName, codes: e.codes });
       res.created++;
     }
   }
   return res;
 }
 
-export function updateArticle(data, { id, title, unitName }) {
+export function updateArticle(data, { id, title, unitName, codes }) {
   const a = (data.ownArticles || []).find((x) => x.id === id);
   if (!a) throw new Error('Nur eigene Artikel können hier geändert werden.');
   if (title !== undefined) {
@@ -316,6 +389,14 @@ export function updateArticle(data, { id, title, unitName }) {
     a.title = String(title).trim();
   }
   if (unitName !== undefined) a.unitName = String(unitName).trim() || 'Stück';
+  if (codes !== undefined) {
+    const list = parseCodes(codes);
+    for (const c of list) {
+      const other = data.articles.find((x) => x.id !== id && ((x.codes || []).includes(c) || normCode(x.gtin) === c));
+      if (other) throw new Error(`Die Nummer ${c} gehört schon zu „${other.title}“.`);
+    }
+    a.codes = list;
+  }
   refreshArticles(data);
   return a;
 }
@@ -332,6 +413,9 @@ export function mergeArticles(data, { from, to }) {
   const mins = data.settings.mins;
   if (mins[from] && !mins[to]) mins[to] = mins[from];
   delete mins[from];
+  const src = data.ownArticles.find((a) => a.id === from);
+  const dst = data.ownArticles.find((a) => a.id === to);
+  if (dst && src?.codes?.length) dst.codes = parseCodes([...(dst.codes || []), ...src.codes]);
   data.ownArticles = data.ownArticles.filter((a) => a.id !== from);
   refreshArticles(data);
 }
@@ -347,4 +431,42 @@ export function deleteArticle(data, { id }) {
   data.ownArticles = data.ownArticles.filter((a) => a.id !== id);
   delete data.settings.mins[id];
   refreshArticles(data);
+}
+
+// ---- Alte Ausgangsrechnungen (vor Lexware), aus PDF ausgelesen
+export function previewSale(data, ex) {
+  const idx = codeIndex(data);
+  const dup = Object.values(data.sales).find((s) => ex.invoiceNumber && nz(s.voucherNumber) === nz(ex.invoiceNumber));
+  return {
+    ...ex,
+    duplicate: dup ? `${dup.voucherNumber} vom ${dup.date}${dup.source === 'pdf' ? ' (schon hochgeladen)' : ' (aus Lexware)'}` : null,
+    lines: ex.lines.map((l) => {
+      const a = saleArticle(data, { ...l, type: 'custom' }, idx);
+      return { ...l, articleId: a ?? null, by: a === undefined ? null : codeMatch(idx, l) ? 'Nummer' : 'Bezeichnung' };
+    }),
+  };
+}
+
+export function addManualSale(data, ex) {
+  if (!ex || !Array.isArray(ex.lines) || !ex.lines.length) throw new Error('Keine Positionen.');
+  const id = 'pdf-' + newId();
+  data.sales[id] = {
+    id,
+    source: 'pdf',
+    kind: ex.docType === 'creditnote' ? 'creditnote' : 'invoice',
+    voucherNumber: String(ex.invoiceNumber || 'ohne Nr.'),
+    date: /^\d{4}-\d{2}-\d{2}$/.test(ex.date || '') ? ex.date : today(),
+    status: 'paid',
+    contactName: String(ex.customer || ''),
+    addedAt: new Date().toISOString(),
+    lineItems: ex.lines.filter((l) => l.name).map((l) => ({ id: null, type: 'custom', name: String(l.name), quantity: Number(l.quantity) || 0, unitName: String(l.unit || ''), artNo: String(l.artNo || ''), gtin: String(l.gtin || ''), asin: String(l.asin || '') })),
+  };
+  return data.sales[id];
+}
+
+export function deleteManualSale(data, { id }) {
+  const s = data.sales[id];
+  if (!s || s.source !== 'pdf') throw new Error('Nur hochgeladene alte Rechnungen können gelöscht werden.');
+  delete data.sales[id];
+  delete data.settings.cnMode[id];
 }

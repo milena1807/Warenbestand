@@ -88,6 +88,12 @@ Der Dienst startet ab jetzt bei jedem Hochfahren des Servers von selbst, auch oh
 - Lieferanten-Gutschriften sind zuerst „nur Preiskorrektur“. Bei einer Rücksendung stellst du in der Prüfung „Rücksendung an Lieferant“ ein.
 - Eine falsche Buchung kannst du unter „Gebuchte Wareneingänge“ stornieren. Der Beleg kommt dann zurück in den Eingangskorb.
 
+## Mehrseitige Lieferantenrechnungen, alte Rechnungen, Nummern
+
+- **Mehrseitige Rechnungen:** Die KI liest alle Seiten und alle Dateien eines Belegs. Wurde ein Beleg früher unvollständig gelesen, unter „Wareneingang“ bei dem Beleg auf **„Neu auslesen“** klicken (auch in der Liste „Eingangsbelege ohne Ware“). Schon gebuchte Belege erst unter „Gebuchte Wareneingänge“ stornieren, dann neu auslesen.
+- **Alte Rechnungen (vor Lexware):** Reiter „Warenausgang“ → „Alte Rechnungen hochladen“. Eine oder mehrere PDFs hineinziehen, jede kurz prüfen (Nummer, Datum, Mengen) und „Als Warenausgang speichern“. Bei doppelter Rechnungsnummer warnt das Programm. Rechnungen vor dem Startdatum werden nur angezeigt und ändern den Bestand nicht. Hochgeladene Rechnungen lassen sich dort wieder löschen.
+- **Eindeutige Nummern:** Im Reiter „Artikel“ bei jedem Artikel die ASIN, Artikel- oder Produktnummer oder EAN eintragen (mehrere mit Komma). Jede Rechnungs- oder Lieferantenposition mit dieser Nummer gehört dann sicher zu diesem Artikel, egal wie sie heißt. ASINs (B0…) in Bezeichnungen merkt sich das Programm beim Zuordnen automatisch.
+
 ## Schlüssel ändern oder Discord nachträglich einrichten
 
 1. `C:\Warenbestand\konfiguration.json` mit Rechtsklick → **Öffnen mit** → **Editor** öffnen, ändern, speichern.

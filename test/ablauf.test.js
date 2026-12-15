@@ -24,7 +24,7 @@ const SALES = {
   cn1: { voucherType: 'creditnote', voucherStatus: 'open', voucherNumber: 'GS-1', voucherDate: '2026-03-05T00:00:00.000+01:00', lineItems: [li(A.ol, 1)] },
 };
 const PURCHASES = {
-  p1: { voucherType: 'purchaseinvoice', voucherStatus: 'open', voucherNumber: 'ER-1', contactName: 'Oliva GmbH', voucherDate: '2026-02-10T00:00:00.000+01:00', files: ['f1'] },
+  p1: { voucherType: 'purchaseinvoice', voucherStatus: 'open', voucherNumber: 'ER-1', contactName: 'Oliva GmbH', voucherDate: '2026-02-10T00:00:00.000+01:00', files: ['f1', { id: 'f1-seite2' }] },
   p2: { voucherType: 'purchaseinvoice', voucherStatus: 'unchecked', voucherNumber: 'T-9', contactName: 'Telekom', voucherDate: '2026-02-11T00:00:00.000+01:00', files: ['f2'] },
   p3: { voucherType: 'purchaseinvoice', voucherStatus: 'open', voucherNumber: '', contactName: 'Oliva GmbH', voucherDate: '2026-02-12T00:00:00.000+01:00', files: [] },
 };
@@ -65,11 +65,16 @@ function lexwareMock() {
   return new Promise((r) => srv.listen(0, '127.0.0.1', () => r({ srv, url: `http://127.0.0.1:${srv.address().port}`, hits: () => hits })));
 }
 
-const fakeKi = { extract: async ({ buffer }) => {
-  const id = buffer.toString().split(' ')[1];
+const kiCalls = [];
+const fakeKi = { extract: async ({ files }) => {
+  kiCalls.push(files.length);
+  const id = files[0].buffer.toString().split(' ')[1];
   if (!EXTRACTS[id]) throw new Error('unbekannt');
   return JSON.parse(JSON.stringify(EXTRACTS[id]));
-} };
+}, extractSale: async ({ files }) => ({
+  docType: 'invoice', customer: 'Altkunde', invoiceNumber: 'ALT-7', date: files[0].buffer.toString().includes('2025') ? '2025-11-02' : '2026-01-15',
+  lines: [{ artNo: '', gtin: '', asin: 'B0TEST1234', name: 'Bambusbrett', quantity: 2, unit: 'Stück' }, { artNo: '', gtin: '', asin: '', name: 'Unbekanntes Ding', quantity: 1, unit: 'Stück' }],
+}) };
 
 async function setup() {
   const lx = await lexwareMock();
@@ -111,6 +116,11 @@ test('Abruf, Prüfen, Buchen, Lernen, automatisch buchen, Stornieren, Zählung',
     assert.equal(p2.status, 'keineWare');
     assert.equal(p3.status, 'fehler');
     assert.equal(p1.status, 'neu');
+    assert.equal(p1.fileCount, 2, 'beide Dateien des Belegs gelesen');
+    assert.ok(kiCalls.includes(2), 'KI bekommt alle Dateien in einer Anfrage');
+    // Neu auslesen geht auch bei schon ausgelesenen Belegen
+    await t.call('/api/purchase/retry', { id: 'p1' });
+    st = await t.call('/api/state');
     const rv = p1.review;
     assert.equal(rv.lines[0].articleId, A.ol); // KI-Vorschlag
     assert.equal(rv.lines[0].state, 'suggest');
@@ -219,6 +229,74 @@ test('KI: Anfrage an die Claude-API hat PDF-Block, Schema und Fallback', async (
     assert.equal(ex.lines[0].quantity, 2);
     assert.equal(ex.lines[0].factor, 1);
     assert.equal(ex.lines[0].gtin, '4000');
+  } finally {
+    srv.close();
+  }
+});
+
+test('Alte Rechnungen als PDF: auslesen, Nummer erkennt Artikel, speichern, löschen', async () => {
+  const t = await setup();
+  try {
+    await t.app.runSync('test');
+    let st = await t.call('/api/state');
+    const before = qty(st, A.ba);
+    // ASIN am (Lexware-)Artikel geht nicht – eigener Artikel mit ASIN anlegen
+    const own = await t.call('/api/article/create', { title: 'Bambusbrett groß', unitName: 'Stück', codes: 'b0test1234' });
+    const up = await (await fetch(t.base + '/api/sale-upload', { method: 'POST', headers: { 'Content-Type': 'application/pdf', 'X-Warenbestand': '1' }, body: '%PDF-1.4 alt' })).json();
+    assert.equal(up.beforeStart, false);
+    assert.equal(up.extract.lines[0].articleId, own.id);
+    assert.equal(up.extract.lines[0].by, 'Nummer');
+    assert.equal(up.extract.lines[1].articleId, null);
+    const s = await t.call('/api/sale/manual', up.extract);
+    st = await t.call('/api/state');
+    assert.equal(qty(st, own.id), -2);
+    assert.equal(qty(st, A.ba), before);
+    assert.ok(st.openNames.some((e) => e.name === 'Unbekanntes Ding'));
+    // Doppelte Nummer wird gemeldet
+    const up2 = await (await fetch(t.base + '/api/sale-upload', { method: 'POST', headers: { 'Content-Type': 'application/pdf', 'X-Warenbestand': '1' }, body: '%PDF-1.4 alt' })).json();
+    assert.match(up2.extract.duplicate, /ALT-7/);
+    // vor dem Startdatum: angezeigt, zählt nicht
+    const up3 = await (await fetch(t.base + '/api/sale-upload', { method: 'POST', headers: { 'Content-Type': 'application/pdf', 'X-Warenbestand': '1' }, body: '%PDF-1.4 2025' })).json();
+    assert.equal(up3.beforeStart, true);
+    await t.call('/api/sale/manual', { ...up3.extract, invoiceNumber: 'ALT-1' });
+    st = await t.call('/api/state');
+    assert.equal(qty(st, own.id), -2);
+    assert.ok(st.sales.some((x) => x.voucherNumber === 'ALT-1' && x.beforeStart));
+    // Lexware-Belege lassen sich nicht löschen, hochgeladene schon
+    await assert.rejects(t.call('/api/sale/delete', { id: 'inv1' }), /Nur hochgeladene/);
+    await t.call('/api/sale/delete', { id: s.id });
+    st = await t.call('/api/state');
+    assert.equal(qty(st, own.id), 0);
+    // Abruf überschreibt hochgeladene Rechnungen nicht
+    await t.app.runSync('test');
+    st = await t.call('/api/state');
+    assert.ok(st.sales.some((x) => x.voucherNumber === 'ALT-1'));
+  } finally {
+    t.close();
+  }
+});
+
+test('KI: mehrere Dateien in einer Anfrage, alte Rechnung mit ASIN', async () => {
+  let seen;
+  const srv = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => (b += c));
+    req.on('end', () => {
+      seen = JSON.parse(b);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id: 'msg_2', type: 'message', role: 'assistant', model: 'claude-opus-5-5', stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 },
+        content: [{ type: 'text', text: JSON.stringify({ docType: 'invoice', customer: 'K', invoiceNumber: '12', date: '2025-10-01', lines: [{ artNo: 'X-1', gtin: '', asin: ' b0abc12345 ', name: 'Teil', quantity: 3, unit: 'Stk' }] }) }] }));
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    const ki = new Ki({ apiKey: 'sk-test', baseURL: `http://127.0.0.1:${srv.address().port}` });
+    const ex = await ki.extractSale({ files: [{ buffer: Buffer.from('%PDF-1.4 a'), contentType: 'application/pdf' }, { buffer: Buffer.from('x'), contentType: 'image/png' }], articles: ARTICLES, fallbackDate: '2026-05-05' });
+    assert.equal(seen.messages[0].content[0].type, 'document');
+    assert.equal(seen.messages[0].content[1].type, 'image');
+    assert.match(seen.messages[0].content.at(-1).text, /alle Seiten|ALLE Seiten/i);
+    assert.equal(ex.lines[0].asin, 'B0ABC12345');
+    assert.equal(ex.date, '2025-10-01');
   } finally {
     srv.close();
   }

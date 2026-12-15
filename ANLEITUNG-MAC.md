@@ -62,6 +62,12 @@ Ab jetzt startet der Dienst bei jeder Anmeldung am Mac von selbst. Er ist nur au
 
 ---
 
+## Mehrseitige Lieferantenrechnungen, alte Rechnungen, Nummern
+
+- **Mehrseitige Rechnungen:** Die KI liest alle Seiten und alle Dateien eines Belegs. Wurde ein Beleg früher unvollständig gelesen, unter „Wareneingang“ bei dem Beleg auf **„Neu auslesen“** klicken (auch in der Liste „Eingangsbelege ohne Ware“). Schon gebuchte Belege erst unter „Gebuchte Wareneingänge“ stornieren, dann neu auslesen.
+- **Alte Rechnungen (vor Lexware):** Reiter „Warenausgang“ → „Alte Rechnungen hochladen“. Eine oder mehrere PDFs hineinziehen, jede kurz prüfen (Nummer, Datum, Mengen) und „Als Warenausgang speichern“. Bei doppelter Rechnungsnummer warnt das Programm. Rechnungen vor dem Startdatum werden nur angezeigt und ändern den Bestand nicht. Hochgeladene Rechnungen lassen sich dort wieder löschen.
+- **Eindeutige Nummern:** Im Reiter „Artikel“ bei jedem Artikel die ASIN, Artikel- oder Produktnummer oder EAN eintragen (mehrere mit Komma). Jede Rechnungs- oder Lieferantenposition mit dieser Nummer gehört dann sicher zu diesem Artikel, egal wie sie heißt. ASINs (B0…) in Bezeichnungen merkt sich das Programm beim Zuordnen automatisch.
+
 ## Schlüssel ändern
 
 Im Programm **Terminal** eingeben und Enter drücken:
