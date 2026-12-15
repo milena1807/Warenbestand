@@ -109,3 +109,19 @@ test('Gleiche ASIN bei verschiedenen Bezeichnungen ergibt einen Artikel', () => 
   assert.equal(withCode.length, 1);
   assert.equal(stock(d, '2026-01-01').find((x) => x.id === withCode[0].id).qty, -2);
 });
+
+test('ASIN aus gebuchter Lieferantenrechnung kommt an den gebuchten eigenen Artikel', async () => {
+  const { codesFromPurchases, createArticle, resetMappings } = await import('../src/bestand.js');
+  const d = data();
+  const a = createArticle(d, { title: 'Teekanne', unitName: 'Stück' });
+  d.purchases.p = { id: 'p', status: 'gebucht', extract: { supplier: 'S', lines: [{ name: 'Tea Pot 1L', asin: 'b0teapot01', quantity: 2 }, { name: 'Tasse B0CUP00001 weiß', asin: '', quantity: 1 }] } };
+  d.receipts.push({ id: 'r', sourceId: 'p', kind: 'invoice', lines: [{ articleId: a.id, qty: 2, text: '2 × Tea Pot 1L' }] });
+  const r = codesFromPurchases(d);
+  assert.deepEqual(r, { found: 2, added: 1, created: 1, known: 0 });
+  assert.deepEqual(d.ownArticles.find((x) => x.id === a.id).codes, ['B0TEAPOT01']);
+  assert.ok(d.ownArticles.some((x) => x.title === 'Tasse weiß' && x.codes.includes('B0CUP00001')));
+  // Zurücksetzen behält gebuchte Artikel
+  const rr = resetMappings(d);
+  assert.ok(d.ownArticles.some((x) => x.id === a.id));
+  assert.equal(rr.articles, 1);
+});

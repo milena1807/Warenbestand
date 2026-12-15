@@ -7,8 +7,8 @@ import { loadConfig, configStatus, ROOT } from './config.js';
 import { Store } from './store.js';
 import { Lexware } from './lexware.js';
 import { Ki } from './ki.js';
-import { syncAll, readPurchase, readIncome, notifyLow } from './sync.js';
-import { prepareReview, book, cancelReceipt, stock, addCorrection, SALE_COUNTS, today, openNames, mapName, applyAllNames, createArticle, updateArticle, mergeArticles, deleteArticle, saleArticle, codeIndex, previewSale, addManualSale, deleteManualSale } from './bestand.js';
+import { syncAll, readPurchase, readIncome, notifyLow, scanPurchaseCodes } from './sync.js';
+import { prepareReview, book, cancelReceipt, stock, addCorrection, SALE_COUNTS, today, openNames, mapName, applyAllNames, createArticle, updateArticle, mergeArticles, deleteArticle, saleArticle, codeIndex, resetMappings, previewSale, addManualSale, deleteManualSale } from './bestand.js';
 import { discord } from './discord.js';
 import { Updater } from './update.js';
 
@@ -68,6 +68,7 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
       update: updater.state,
       sync,
       lastFetch: d.lastFetch,
+      lastCodeScan: d.lastCodeScan || null,
       settings: { autoBook: d.settings.autoBook, cnMode: d.settings.cnMode },
       articles: st.map(({ mv, ...a }) => ({ ...a, mv })),
       sales: (() => {
@@ -91,6 +92,24 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
       if (!cfg.lexwareApiKey) throw httpError(400, 'Noch kein Lexware-Schlüssel eingetragen.');
       if (sync.running) throw httpError(409, 'Ein Abruf läuft bereits.');
       runSync('Knopf');
+      return { started: true };
+    },
+    'POST /api/maps/reset': async () => {
+      if (sync.running) throw httpError(409, 'Bitte warten, bis der Abruf fertig ist.');
+      const d = data();
+      const file = path.join(store.backupDir, `vor-zuruecksetzen-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+      fs.writeFileSync(file, JSON.stringify(d));
+      const r = await wrap(() => resetMappings(d));
+      store.log(`Zuordnungen zurückgesetzt: ${JSON.stringify(r)} (Sicherung ${path.basename(file)})`);
+      return r;
+    },
+    'POST /api/codes/scan': () => {
+      if (!cfg.lexwareApiKey) throw httpError(400, 'Noch kein Lexware-Schlüssel eingetragen.');
+      if (sync.running) throw httpError(409, 'Es läuft schon ein Abruf.');
+      sync = { running: true, step: 'ASIN-Suche startet …', startedAt: new Date().toISOString() };
+      scanPurchaseCodes({ store, lex: makeLex(), ki: makeKi(), progress: (s) => (sync.step = s) })
+        .catch((e) => store.log(`ASIN-Suche abgebrochen: ${e.message}`))
+        .finally(() => { sync = { running: false, step: '', startedAt: null }; });
       return { started: true };
     },
     'POST /api/names/map': async (b) => wrap(() => mapName(data(), b)),

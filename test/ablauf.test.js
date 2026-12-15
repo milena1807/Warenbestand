@@ -339,3 +339,39 @@ test('Selbst erstellte Rechnungen, als Einnahme-Beleg in Lexware hochgeladen, z�
     t.close();
   }
 });
+
+test('Neu anfangen: Zuordnungen löschen, ASINs aus Wareneingangsrechnungen suchen', async () => {
+  const t = await setup();
+  try {
+    await t.app.runSync('test');
+    let st = await t.call('/api/state');
+    const p1 = st.purchases.find((p) => p.id === 'p1');
+    await t.call('/api/book', { ...p1.review, purchaseId: 'p1' });
+    await t.call('/api/article/create', { title: 'Unbenutzt', unitName: 'Stück' });
+    st = await t.call('/api/state');
+    assert.ok(st.maps.length > 0);
+    const r = await t.call('/api/maps/reset', {});
+    assert.equal(r.articles, 1);
+    st = await t.call('/api/state');
+    assert.equal(st.maps.length, 0);
+    assert.equal(st.saleMaps.length, 0);
+    assert.equal(st.receipts.length, 1, 'Buchungen bleiben');
+    assert.ok(fs.readdirSync(path.join(t.dir, 'sicherung')).some((f) => f.startsWith('vor-zuruecksetzen-')));
+    // ASIN-Suche: alte Auslesungen ohne ASIN-Feld werden neu gelesen
+    const d = t.app.store.data;
+    for (const p of Object.values(d.purchases)) if (p.extract) for (const l of p.extract.lines) delete l.asin;
+    EXTRACTS.f1.lines[0].asin = 'B0OLIVE500';
+    EXTRACTS.f1.lines.push({ artNo: '', gtin: '', asin: 'B0NEUNEU01', name: 'Neuer Artikel vom Lieferanten', quantity: 1, unit: 'Stk', factor: 1, suggestedArticleNumber: '' });
+    await t.call('/api/codes/scan', {});
+    for (let i = 0; i < 50 && (await t.call('/api/state')).sync.running; i++) await new Promise((res) => setTimeout(res, 50));
+    st = await t.call('/api/state');
+    assert.equal(st.lastCodeScan.found, 2);
+    assert.equal(st.lastCodeScan.created, 1); // gebucht auf Lexware-Artikel bleibt; ungebuchte ASIN -> neuer Artikel
+    assert.ok(st.articles.some((a) => (a.codes || []).includes('B0NEUNEU01')));
+    assert.equal(st.purchases.find((p) => p.id === 'p1').status, 'gebucht', 'Status bleibt');
+  } finally {
+    delete EXTRACTS.f1.lines[0].asin;
+    EXTRACTS.f1.lines.pop();
+    t.close();
+  }
+});

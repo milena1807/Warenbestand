@@ -472,3 +472,50 @@ export function deleteManualSale(data, { id }) {
   delete data.sales[id];
   delete data.settings.cnMode[id];
 }
+
+// ---- Neu anfangen: alle Zuordnungen löschen
+// Gebuchte Wareneingänge und Zählungen bleiben; Artikel ohne Buchung/Zählung werden entfernt.
+export function resetMappings(data) {
+  const res = { saleMaps: Object.keys(data.saleMaps || {}).length, maps: data.maps.length, articles: 0 };
+  data.saleMaps = {};
+  data.maps = [];
+  const used = new Set([...data.receipts.flatMap((r) => r.lines.map((l) => l.articleId)), ...data.corrections.map((c) => c.articleId)]);
+  const before = (data.ownArticles || []).length;
+  data.ownArticles = (data.ownArticles || []).filter((a) => used.has(a.id));
+  res.articles = before - data.ownArticles.length;
+  for (const id of Object.keys(data.settings.mins || {})) if (!used.has(id) && !(data.lexArticles || []).some((a) => a.id === id)) delete data.settings.mins[id];
+  refreshArticles(data);
+  return res;
+}
+
+// ASINs (und EAN) aus ausgelesenen Wareneingangsrechnungen als eindeutige Nummern an Artikel hängen.
+// Gebuchte Belege: Artikel aus der Buchung. Sonst: neuer eigener Artikel mit der ASIN.
+export function codesFromPurchases(data) {
+  const res = { found: 0, added: 0, created: 0, known: 0 };
+  const seen = new Set();
+  for (const p of Object.values(data.purchases)) {
+    if (!p.extract || p.status === 'keineWare' || p.status === 'verworfen') continue;
+    const rc = p.status === 'gebucht' ? data.receipts.find((r) => r.sourceId === p.id) : null;
+    for (const l of p.extract.lines || []) {
+      const asin = normCode(l.asin);
+      const m = asin.match(/^B0[A-Z0-9]{8}$/) ? asin : (String(l.name || '').toUpperCase().match(ASIN_RE) || [])[0];
+      if (!m || seen.has(m)) continue;
+      seen.add(m);
+      res.found++;
+      const idx = codeIndex(data);
+      if (idx.has(m)) { res.known++; continue; }
+      const booked = rc && rc.lines.find((x) => x.text && x.text.endsWith(`× ${l.name}`));
+      const own = booked && (data.ownArticles || []).find((a) => a.id === booked.articleId);
+      if (own) {
+        own.codes = parseCodes([...(own.codes || []), m]);
+        refreshArticles(data);
+        res.added++;
+      } else if (!booked || booked.articleId === undefined) {
+        const t = String(l.name || '').replace(ASIN_RE, '').replace(/\s+/g, ' ').replace(/[\s,;:–-]+$/, '').trim() || m;
+        createArticle(data, { title: t, unitName: 'Stück', codes: [m] });
+        res.created++;
+      }
+    }
+  }
+  return res;
+}
