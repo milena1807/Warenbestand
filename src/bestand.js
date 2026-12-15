@@ -203,9 +203,12 @@ export function stock(data, startDatum) {
     const min = Number(data.settings.mins[a.id]) || 0;
     // Einkaufspreis: Durchschnitt (netto) aller gebuchten Wareneingänge mit Preis
     const c = costs.get(a.id);
-    const avgCost = c && c.qty > 0 ? Math.round((c.cost / c.qty) * 10000) / 10000 : null;
+    // ohne Preis aus Rechnungen: Netto-EK von Hand
+    const fromRc = c && c.qty > 0 ? Math.round((c.cost / c.qty) * 10000) / 10000 : null;
+    const avgCost = fromRc ?? (a.ek != null ? a.ek : null);
+    const costSource = fromRc != null ? 'rechnungen' : a.ek != null ? 'hand' : null;
     const value = avgCost !== null ? Math.round(Math.max(qty, 0) * avgCost * 100) / 100 : null;
-    return { ...a, qty, min, mv, low: min > 0 && qty <= min, avgCost, value };
+    return { ...a, qty, min, mv, low: min > 0 && qty <= min, avgCost, costSource, value };
   });
 }
 
@@ -358,7 +361,15 @@ export function openNames(data, startDatum) {
 
 export const parseCodes = (v) => [...new Set((Array.isArray(v) ? v : String(v || '').split(/[,;\s]+/)).map(normCode).filter(codeOk))];
 
-export function createArticle(data, { title, unitName, codes }) {
+// Netto-EK von Hand: Zahl ≥ 0 (Komma erlaubt), leer = keiner
+export function parseEk(v) {
+  if (v === undefined || v === null || String(v).trim() === '') return null;
+  const n = Number(String(v).replace(/[€\s]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+  if (!(n >= 0)) throw new Error(`„${v}“ ist kein gültiger Einkaufspreis.`);
+  return Math.round(n * 10000) / 10000;
+}
+
+export function createArticle(data, { title, unitName, codes, ek }) {
   title = String(title || '').trim();
   if (!title) throw new Error('Bitte eine Bezeichnung für den Artikel eingeben.');
   data.ownArticles = data.ownArticles || [];
@@ -366,14 +377,14 @@ export function createArticle(data, { title, unitName, codes }) {
   const list = parseCodes(codes);
   const idx = codeIndex(data);
   for (const c of list) if (idx.has(c)) throw new Error(`Die Nummer ${c} gehört schon zu „${data.articles.find((x) => x.id === idx.get(c))?.title}“.`);
-  const a = { id: 'eigen-' + newId(), articleNumber: 'A-' + String(n).padStart(4, '0'), title, unitName: String(unitName || 'Stück').trim() || 'Stück', gtin: '', codes: list, createdAt: new Date().toISOString() };
+  const a = { id: 'eigen-' + newId(), articleNumber: 'A-' + String(n).padStart(4, '0'), title, unitName: String(unitName || 'Stück').trim() || 'Stück', gtin: '', codes: list, ek: parseEk(ek), createdAt: new Date().toISOString() };
   data.ownArticles.push(a);
   refreshArticles(data);
   return a;
 }
 
 // target: 'ignore' | Artikel-ID | 'new' (mit title/unitName)
-export function mapName(data, { key, name, target, title, unitName, codes }) {
+export function mapName(data, { key, name, target, title, unitName, codes, ek }) {
   key = saleKey(key || name);
   if (!key) throw new Error('Bezeichnung fehlt.');
   let articleId = target;
@@ -383,7 +394,7 @@ export function mapName(data, { key, name, target, title, unitName, codes }) {
     const clash = (a) => myAsins.length && (a.codes || []).some((c) => /^B0[A-Z0-9]{8}$/.test(c)) && !myAsins.some((c) => a.codes.includes(c));
     const same = (data.ownArticles || []).find((a) => nz(a.title) === nz(t) && !clash(a));
     const taken = (data.ownArticles || []).some((a) => nz(a.title) === nz(t));
-    articleId = same ? same.id : createArticle(data, { title: taken && myAsins.length ? `${t} (${myAsins[0]})` : t, unitName }).id;
+    articleId = same ? same.id : createArticle(data, { title: taken && myAsins.length ? `${t} (${myAsins[0]})` : t, unitName, ek }).id;
   }
   else if (target !== 'ignore' && !data.articles.some((a) => a.id === target)) throw new Error('Artikel nicht gefunden.');
   data.saleMaps = data.saleMaps || {};
@@ -430,7 +441,7 @@ export function applyAllNames(data, startDatum, { threshold = 0.75 } = {}) {
   return res;
 }
 
-export function updateArticle(data, { id, title, unitName, codes }) {
+export function updateArticle(data, { id, title, unitName, codes, ek }) {
   const a = (data.ownArticles || []).find((x) => x.id === id);
   if (!a) throw new Error('Nur eigene Artikel können hier geändert werden.');
   if (title !== undefined) {
@@ -438,6 +449,7 @@ export function updateArticle(data, { id, title, unitName, codes }) {
     a.title = String(title).trim();
   }
   if (unitName !== undefined) a.unitName = String(unitName).trim() || 'Stück';
+  if (ek !== undefined) a.ek = parseEk(ek);
   if (codes !== undefined) {
     const raw = (Array.isArray(codes) ? codes : String(codes || '').split(/[,;\n]+/)).map((x) => String(x).trim()).filter(Boolean);
     const bad = raw.filter((x) => !codeOk(normCode(x)));

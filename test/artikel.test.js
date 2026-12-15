@@ -230,3 +230,23 @@ test('Warenwert: Bestand × Ø Einkaufspreis netto, Preise nachtragen', async ()
   assert.equal(st.avgCost, 11.6667); // 280 / 24
   assert.equal(st.value, 280);
 });
+
+test('Netto-EK von Hand: gilt, solange kein Preis aus Rechnungen da ist', async () => {
+  const { createArticle, updateArticle, book } = await import('../src/bestand.js');
+  const d = data();
+  const a = createArticle(d, { title: 'Becher', unitName: 'Stück', ek: '2,50' });
+  d.corrections.push({ id: 'c1', articleId: a.id, date: '2026-12-01', counted: 4, qty: 4 });
+  let st = stock(d, '2026-01-01').find((x) => x.id === a.id);
+  assert.equal(st.avgCost, 2.5);
+  assert.equal(st.costSource, 'hand');
+  assert.equal(st.value, 10);
+  updateArticle(d, { id: a.id, ek: '1.234,5' });
+  assert.equal(d.ownArticles.find((x) => x.id === a.id).ek, 1234.5);
+  assert.throws(() => updateArticle(d, { id: a.id, ek: 'abc' }), /kein gültiger/);
+  book(d, { supplier: 'S', kind: 'invoice', lines: [{ name: 'Becher', quantity: 4, factor: 1, lineNet: 12, articleId: a.id, state: 'suggest' }] });
+  st = stock(d, '2026-01-01').find((x) => x.id === a.id);
+  assert.equal(st.avgCost, 3);
+  assert.equal(st.costSource, 'rechnungen');
+  updateArticle(d, { id: a.id, ek: '' });
+  assert.equal(d.ownArticles.find((x) => x.id === a.id).ek, null);
+});
