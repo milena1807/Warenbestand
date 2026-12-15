@@ -125,3 +125,20 @@ test('ASIN aus gebuchter Lieferantenrechnung kommt an den gebuchten eigenen Arti
   assert.ok(d.ownArticles.some((x) => x.id === a.id));
   assert.equal(rr.articles, 1);
 });
+
+test('Warnung bei Bestand unter 0 immer, Mindestbestand nur wenn eingeschaltet', async () => {
+  const { notifyLow } = await import('../src/sync.js');
+  const d = data();
+  applyAllNames(d, '2026-01-01');
+  const store = { data: d, save() {}, log() {} };
+  const cfg = { startDatum: '2026-01-01', discordWebhookUrl: '' };
+  const first = await notifyLow({ store, cfg });
+  assert.ok(first.length > 0 && first.every((a) => a.qty < 0));
+  assert.equal((await notifyLow({ store, cfg })).length, 0, 'nur einmal melden');
+  const honey = d.ownArticles.find((a) => /honig/i.test(a.title));
+  d.corrections.push({ id: 'c', articleId: honey.id, date: '2026-12-01', counted: 3, qty: 6 });
+  d.settings.mins[honey.id] = 5;
+  assert.equal((await notifyLow({ store, cfg })).length, 0, 'Mindestbestand aus');
+  d.settings.useMins = true;
+  assert.equal((await notifyLow({ store, cfg }))[0].id, honey.id);
+});

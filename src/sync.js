@@ -255,12 +255,25 @@ export async function notify({ store, cfg, sum }) {
 export async function notifyLow({ store, cfg }) {
   const data = store.data;
   const st = stock(data, cfg.startDatum);
-  const lowIds = new Set(st.filter((a) => a.low).map((a) => a.id));
-  const before = new Set(data.settings.lowNotified || []);
-  const fresh = st.filter((a) => lowIds.has(a.id) && !before.has(a.id));
-  data.settings.lowNotified = [...lowIds];
+  const log = (m) => store.log(m);
+  const list = (arr, fmt) => arr.slice(0, 20).map(fmt).join('\n') + (arr.length > 20 ? `\n… und ${arr.length - 20} weitere` : '');
+  // Warnung, sobald ein Bestand unter 0 fällt (immer an)
+  const negIds = new Set(st.filter((a) => a.qty < 0).map((a) => a.id));
+  const negBefore = new Set(data.settings.negNotified || []);
+  const neg = st.filter((a) => negIds.has(a.id) && !negBefore.has(a.id));
+  data.settings.negNotified = [...negIds];
+  // Mindestbestand nur, wenn eingeschaltet
+  let fresh = [];
+  if (data.settings.useMins) {
+    const lowIds = new Set(st.filter((a) => a.low && a.qty >= 0).map((a) => a.id));
+    const before = new Set(data.settings.lowNotified || []);
+    fresh = st.filter((a) => lowIds.has(a.id) && !before.has(a.id));
+    data.settings.lowNotified = [...lowIds];
+  }
   store.save();
+  if (neg.length)
+    await discord(cfg.discordWebhookUrl, `⚠️ **Bestand unter 0**\n` + list(neg, (a) => `• ${a.articleNumber} ${a.title}: ${a.qty} ${a.unitName}`) + `\nBitte nachzählen und als Zählung eintragen.`, log);
   if (fresh.length)
-    await discord(cfg.discordWebhookUrl, `🔻 **Mindestbestand erreicht**\n` + fresh.map((a) => `• ${a.articleNumber} ${a.title}: ${a.qty} ${a.unitName} (min. ${a.min})`).join('\n'), (m) => store.log(m));
-  return fresh;
+    await discord(cfg.discordWebhookUrl, `🔻 **Mindestbestand erreicht**\n` + list(fresh, (a) => `• ${a.articleNumber} ${a.title}: ${a.qty} ${a.unitName} (min. ${a.min})`), log);
+  return [...neg, ...fresh];
 }

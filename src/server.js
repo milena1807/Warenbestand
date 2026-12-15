@@ -69,7 +69,7 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
       sync,
       lastFetch: d.lastFetch,
       lastCodeScan: d.lastCodeScan || null,
-      settings: { autoBook: d.settings.autoBook, cnMode: d.settings.cnMode },
+      settings: { autoBook: d.settings.autoBook, cnMode: d.settings.cnMode, useMins: !!d.settings.useMins },
       articles: st.map(({ mv, ...a }) => ({ ...a, mv })),
       sales: (() => {
         const idx = codeIndex(d);
@@ -126,6 +126,7 @@ export function createApp({ cfg = loadConfig(), deps = {} } = {}) {
     'POST /api/update/check': (b) => updater.check({ force: !!b.force }),
     'POST /api/settings': (b) => {
       if (typeof b.autoBook === 'boolean') data().settings.autoBook = b.autoBook;
+      if (typeof b.useMins === 'boolean') data().settings.useMins = b.useMins;
       store.save();
       return { ok: true };
     },
