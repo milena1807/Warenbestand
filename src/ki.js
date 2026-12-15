@@ -4,7 +4,7 @@ import Anthropic from '@anthropic-ai/sdk';
 const LINE = {
   type: 'object',
   additionalProperties: false,
-  required: ['artNo', 'gtin', 'asin', 'name', 'quantity', 'unit', 'factor', 'suggestedArticleNumber'],
+  required: ['artNo', 'gtin', 'asin', 'name', 'quantity', 'unit', 'factor', 'lineNet', 'suggestedArticleNumber'],
   properties: {
     artNo: { type: 'string', description: 'Artikelnummer des Lieferanten, "" wenn keine' },
     asin: { type: 'string', description: 'Amazon-ASIN (z. B. B0ABC12345), "" wenn keine' },
@@ -13,6 +13,7 @@ const LINE = {
     quantity: { type: 'number', description: 'berechnete Menge in der Einheit der Rechnung' },
     unit: { type: 'string' },
     factor: { type: 'number', description: 'Verkaufseinheiten je berechneter Einheit, z. B. Karton 12 -> 12, sonst 1' },
+    lineNet: { type: 'number', description: 'Netto-Gesamtpreis der Position in EUR nach Positionsrabatt, ohne MwSt.; 0 wenn nicht erkennbar' },
     suggestedArticleNumber: { type: 'string', description: 'passende eigene Artikelnummer oder ""' },
   },
 };
@@ -43,6 +44,7 @@ Regeln:
 - artNo: Artikel- oder Produktnummer des Lieferanten, sonst "". gtin: EAN/GTIN nur Ziffern, sonst "". asin: Amazon-ASIN, sonst "".
 - quantity: berechnete Menge in der Einheit der Rechnung (bei Gutschriften positiv).
 - factor: wie viele Verkaufseinheiten (Stück, Flasche, Glas, Packung) in einer berechneten Einheit stecken, z. B. "Karton 12" -> 12, "6 x 0,75 l" -> 6, sonst 1.
+- lineNet: Gesamtpreis der Position netto (ohne MwSt.) in Euro, nach Rabatt auf die Position. Stehen nur Bruttopreise da, rechne mit dem Steuersatz der Position auf netto um. Andere Währung: in Euro umrechnen, wenn ein Kurs oder Euro-Betrag auf dem Beleg steht, sonst 0.
 - suggestedArticleNumber: die passende Artikelnummer aus der Liste der eigenen Artikel, nur wenn sie sicher passt, sonst "". Bei Fracht/Versand immer "".
 - date: Rechnungsdatum als YYYY-MM-DD.
 
@@ -65,6 +67,7 @@ export function normalize(d, fallbackDate) {
       quantity: Number(l.quantity) || 0,
       unit: String(l.unit || ''),
       factor: Number(l.factor) > 0 ? Number(l.factor) : 1,
+      lineNet: Number(l.lineNet) > 0 ? Math.round(Number(l.lineNet) * 100) / 100 : 0,
       suggestedArticleNumber: String(l.suggestedArticleNumber || '').trim(),
     })),
   };

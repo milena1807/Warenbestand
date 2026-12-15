@@ -70,9 +70,9 @@ details summary{cursor:pointer;font-weight:600;margin:14px 0 8px}
   </nav>
 
   <section class="view" id="v-bestand">
-    <div class="bar"><input id="q" type="search" placeholder="Artikel suchen" aria-label="Artikel suchen"><label id="onlyLowL"><input type="checkbox" id="onlyLow"> nur unter Mindestbestand</label><label><input type="checkbox" id="onlyNeg"> nur negative</label></div>
+    <div class="bar"><input id="q" type="search" placeholder="Artikel suchen" aria-label="Artikel suchen"><label id="onlyLowL"><input type="checkbox" id="onlyLow"> nur unter Mindestbestand</label><label><input type="checkbox" id="onlyNeg"> nur negative</label><label>Sortieren <select id="sortBy" aria-label="Sortierung"><option value="value">Warenwert absteigend</option><option value="qty">Bestand absteigend</option><option value="title">Name A–Z</option><option value="nr">Artikel-Nr.</option></select></label></div>
     <div class="scroll"><table class="stack" id="stock"></table></div>
-    <p class="note">Zeile anklicken für alle Bewegungen und zum Eintragen einer Zählung. Negative Bestände bedeuten meist Ware aus 2025: einmal nachzählen und als Zählung eintragen.</p>
+    <p class="note">Zeile anklicken für alle Bewegungen und zum Eintragen einer Zählung. Negative Bestände bedeuten meist Ware aus 2025: einmal nachzählen und als Zählung eintragen. Warenwert = Bestand × durchschnittlicher Einkaufspreis netto aus den gebuchten Wareneingängen (ohne Versand). Fehlen Preise bei schon gebuchten Rechnungen: unter „Artikel“ → „Neu anfangen“ → Knopf 2 liest sie nach.</p>
   </section>
 
   <section class="view" id="v-artikel">
@@ -80,7 +80,7 @@ details summary{cursor:pointer;font-weight:600;margin:14px 0 8px}
       <p class="sup">1. „Alle Zuordnungen löschen“ entfernt alle gemerkten Zuordnungen (Bezeichnungen und Lieferanten-Positionen), storniert alle gebuchten Wareneingänge (sie stehen danach wieder unter „Wareneingang“ zum Prüfen) und löscht alle Artikel ohne Zählung. Nur im Programm, in Lexware ändert sich nichts. Zählungen bleiben. Vorher wird automatisch eine Sicherung angelegt.<br>
       2. „ASINs suchen“ liest deine Wareneingangsrechnungen aus Lexware nochmal mit KI und legt für jede gefundene ASIN einen Artikel an . Kostet etwa 3–6 Cent je Rechnung und dauert einige Minuten.<br>
       3. Danach darunter „Alle Vorschläge übernehmen“: Deine Rechnungsbezeichnungen werden den ASIN-Artikeln zugeordnet, wo sie ähnlich genug sind. Den Rest ordnest du einzeln zu.</p>
-      <div class="bar"><button id="resetMaps">1. Alle Zuordnungen löschen</button><button class="p" id="scanCodes">2. ASINs aus Wareneingangsrechnungen suchen</button></div>
+      <div class="bar"><button id="resetMaps">1. Alle Zuordnungen löschen</button><button class="p" id="scanCodes">2. ASINs und Einkaufspreise aus Wareneingangsrechnungen holen</button></div>
       <p class="sup" id="scanInfo"></p>
     </details>
     <h2>Neue Bezeichnungen aus Rechnungen</h2>
@@ -151,6 +151,7 @@ async function api(path,body,opts={}){
 
 let S=null,R=null,open=null,poll=null;
 const art=id=>S.articles.find(a=>a.id===id);
+const eur=n=>Number(n).toLocaleString('de-DE',{style:'currency',currency:'EUR'});
 const acodes=a=>a&&a.codes&&a.codes.length?a.codes.join(', '):'';
 const aopt=a=>`${T(a.articleNumber)} · ${T(a.title)}${acodes(a)?' · '+T(acodes(a)):''}`;
 // Vergleich: Nummer der Position gegen Nummern des (vorgeschlagenen) Artikels
@@ -179,18 +180,20 @@ function renderBanners(){const c=S.config,b=[];
 }
 
 function renderKpis(){const st=S.articles,low=st.filter(a=>a.low).length,neg=st.filter(a=>a.qty<0).length,todo=S.purchases.filter(p=>p.status==='neu'||p.status==='fehler').length;
- $('kpis').innerHTML=`<div class="kpi"><b>${st.length}</b><span>Lagerartikel</span></div>${S.settings.useMins?`<div class="kpi${low?' w':''}"><b>${low}</b><span>unter Mindestbestand</span></div>`:''}<div class="kpi${neg?' w':''}"><b>${neg}</b><span>negativ, nachzählen</span></div><div class="kpi${todo+S.openNames.length?' w':''}"><b>${todo+S.openNames.length}</b><span>zu erledigen${todo||S.openNames.length?`: ${S.openNames.length} Bezeichnungen, ${todo} Wareneingänge`:''}</span></div>`;}
+ const wv=st.reduce((s,a)=>s+(a.value||0),0),np=st.filter(a=>a.qty>0&&a.value==null).length;
+ $('kpis').innerHTML=`<div class="kpi"><b>${st.length}</b><span>Lagerartikel</span></div><div class="kpi"><b>${eur(wv)}</b><span>Warenwert netto${np?` · ${np} Artikel ohne Preis`:''}</span></div>${S.settings.useMins?`<div class="kpi${low?' w':''}"><b>${low}</b><span>unter Mindestbestand</span></div>`:''}<div class="kpi${neg?' w':''}"><b>${neg}</b><span>negativ, nachzählen</span></div><div class="kpi${todo+S.openNames.length?' w':''}"><b>${todo+S.openNames.length}</b><span>zu erledigen${todo||S.openNames.length?`: ${S.openNames.length} Bezeichnungen, ${todo} Wareneingänge`:''}</span></div>`;}
 
 function renderStock(){const M=S.settings.useMins;$('onlyLowL').hidden=!M;if(!M)$('onlyLow').checked=false;
  const q=nz($('q').value),only=$('onlyLow').checked,neg=$('onlyNeg').checked;
- const rows=S.articles.filter(a=>(!q||nz(a.title+' '+a.articleNumber).includes(q))&&(!only||a.low)&&(!neg||a.qty<0));
+ const sb=$('sortBy').value;
+ const rows=S.articles.filter(a=>(!q||nz(a.title+' '+a.articleNumber).includes(q))&&(!only||a.low)&&(!neg||a.qty<0)).sort((x,y)=>sb==='value'?((y.value??-1)-(x.value??-1))||y.qty-x.qty:sb==='qty'?y.qty-x.qty:sb==='title'?x.title.localeCompare(y.title,'de'):String(x.articleNumber).localeCompare(String(y.articleNumber),'de',{numeric:true}));
  const max=Math.max(...S.articles.map(a=>Math.max(a.qty,a.min*2)),1);
- $('stock').innerHTML='<thead><tr><th>Artikel-Nr.</th><th>Artikel</th><th class="num">Bestand</th>'+(M?'<th style="width:20%">Bestand / Mindestbestand</th><th class="num">Mindestbestand</th>':'')+'<th class="num">Zugänge</th><th class="num">Abgänge</th><th>Status</th></tr></thead><tbody>'+
+ $('stock').innerHTML='<thead><tr><th>Artikel-Nr.</th><th>Artikel</th><th class="num">Bestand</th><th class="num">Ø EK netto</th><th class="num">Warenwert</th>'+(M?'<th style="width:20%">Bestand / Mindestbestand</th><th class="num">Mindestbestand</th>':'')+'<th class="num">Zugänge</th><th class="num">Abgänge</th><th>Status</th></tr></thead><tbody>'+
  (rows.length?rows.map(a=>{const inn=a.mv.filter(x=>x.qty>0).reduce((s,x)=>s+x.qty,0),out=Math.abs(a.mv.filter(x=>x.qty<0).reduce((s,x)=>s+x.qty,0));
-  return `<tr class="art${(M&&a.low)||a.qty<0?' low':''}" data-id="${a.id}" tabindex="0" aria-expanded="${open===a.id}"><td>${T(a.articleNumber)}</td><td>${T(a.title)}</td><td class="num"><span class="big">${fmtN(a.qty)}</span> <span class="sup">${T(a.unitName)}</span></td>${M?`<td><div class="meter"><i style="width:${Math.max(0,Math.min(100,a.qty/max*100))}%"></i>${a.min?`<u style="left:${a.min/max*100}%"></u>`:''}</div></td><td class="num"><input class="minin" type="number" min="0" step="any" value="${a.min||''}" placeholder="–" data-min="${a.id}" aria-label="Mindestbestand"></td>`:''}<td class="num">+${fmtN(inn)}</td><td class="num">−${fmtN(out)}</td><td>${a.qty<0?'<span class="chip w">negativ, nachzählen</span>':!M?'':a.low?'<span class="chip w">nachbestellen</span>':a.min?'<span class="chip ok">ausreichend</span>':'<span class="sup">kein Mindestbestand</span>'}</td></tr>`+
-  (open===a.id?`<tr class="det"><td colspan="8"><b>Bewegungen ${T(a.title)}</b><div class="scroll"><table><tbody>${a.mv.length?a.mv.map((x,i)=>{const run=a.mv.slice(0,i+1).reduce((s,y)=>s+y.qty,0);return `<tr><td>${fmtD(x.date)}</td><td>${T(x.src)}</td><td>${T(x.ref)}</td><td class="num">${x.qty>0?'+':'−'}${fmtN(Math.abs(x.qty))}</td><td class="num">= ${fmtN(run)}</td></tr>`}).join(''):'<tr><td>Noch keine Bewegungen.</td></tr>'}</tbody></table></div>
+  return `<tr class="art${(M&&a.low)||a.qty<0?' low':''}" data-id="${a.id}" tabindex="0" aria-expanded="${open===a.id}"><td>${T(a.articleNumber)}</td><td>${T(a.title)}</td><td class="num"><span class="big">${fmtN(a.qty)}</span> <span class="sup">${T(a.unitName)}</span></td><td class="num">${a.avgCost!=null?eur(a.avgCost):'<span class="sup">–</span>'}</td><td class="num">${a.value!=null?'<b>'+eur(a.value)+'</b>':'<span class="sup">kein Preis</span>'}</td>${M?`<td><div class="meter"><i style="width:${Math.max(0,Math.min(100,a.qty/max*100))}%"></i>${a.min?`<u style="left:${a.min/max*100}%"></u>`:''}</div></td><td class="num"><input class="minin" type="number" min="0" step="any" value="${a.min||''}" placeholder="–" data-min="${a.id}" aria-label="Mindestbestand"></td>`:''}<td class="num">+${fmtN(inn)}</td><td class="num">−${fmtN(out)}</td><td>${a.qty<0?'<span class="chip w">negativ, nachzählen</span>':!M?'':a.low?'<span class="chip w">nachbestellen</span>':a.min?'<span class="chip ok">ausreichend</span>':'<span class="sup">kein Mindestbestand</span>'}</td></tr>`+
+  (open===a.id?`<tr class="det"><td colspan="10"><b>Bewegungen ${T(a.title)}</b><div class="scroll"><table><tbody>${a.mv.length?a.mv.map((x,i)=>{const run=a.mv.slice(0,i+1).reduce((s,y)=>s+y.qty,0);return `<tr><td>${fmtD(x.date)}</td><td>${T(x.src)}</td><td>${T(x.ref)}</td><td class="num">${x.qty>0?'+':'−'}${fmtN(Math.abs(x.qty))}</td><td class="num">= ${fmtN(run)}</td></tr>`}).join(''):'<tr><td>Noch keine Bewegungen.</td></tr>'}</tbody></table></div>
   <div class="bar" style="margin-top:10px"><b>Zählung eintragen:</b><label>gezählt <input type="number" step="any" id="cnt" aria-label="Gezählte Menge"></label><label>am <input type="date" id="cntd" value="${new Date().toISOString().slice(0,10)}"></label><input id="cntn" placeholder="Notiz (optional)"><button class="p" data-count="${a.id}">Bestand übernehmen</button></div>
-  ${S.corrections.filter(c=>c.articleId===a.id).map(c=>`<span class="sup">Zählung ${fmtD(c.date)}: gezählt ${fmtN(c.counted)}, Korrektur ${c.qty>0?'+':''}${fmtN(c.qty)} <button class="l" data-delc="${c.id}">entfernen</button></span><br>`).join('')}</td></tr>`:'')}).join(''):`<tr><td colspan="8">${S.articles.length?'Keine Artikel gefunden.':S.openNames.length?'Noch keine Artikel. Unter „Artikel“ die Bezeichnungen aus deinen Rechnungen zuordnen.':'Noch keine Artikel. Bitte unter „Abruf & Einstellungen“ abrufen.'}</td></tr>`)+'</tbody>';
+  ${S.corrections.filter(c=>c.articleId===a.id).map(c=>`<span class="sup">Zählung ${fmtD(c.date)}: gezählt ${fmtN(c.counted)}, Korrektur ${c.qty>0?'+':''}${fmtN(c.qty)} <button class="l" data-delc="${c.id}">entfernen</button></span><br>`).join('')}</td></tr>`:'')}).join(''):`<tr><td colspan="10">${S.articles.length?'Keine Artikel gefunden.':S.openNames.length?'Noch keine Artikel. Unter „Artikel“ die Bezeichnungen aus deinen Rechnungen zuordnen.':'Noch keine Artikel. Bitte unter „Abruf & Einstellungen“ abrufen.'}</td></tr>`)+'</tbody>';
 }
 $('stock').addEventListener('click',async e=>{
  if(e.target.closest('input,button,label'))return handleStockButtons(e);
@@ -200,7 +203,7 @@ async function handleStockButtons(e){const b=e.target.closest('button');if(!b)re
  if(b.dataset.delc){await api('/api/correction/delete',{id:b.dataset.delc});await refresh()}}catch(err){alertMsg(err)}}
 $('stock').addEventListener('change',async e=>{const id=e.target.dataset.min;if(!id)return;try{await api('/api/min',{articleId:id,min:+e.target.value||0});await refresh()}catch(err){alertMsg(err)}});
 $('stock').addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('tr.art')){e.preventDefault();open=open===e.target.dataset.id?null:e.target.dataset.id;renderStock()}});
-['q','onlyLow','onlyNeg'].forEach(id=>$(id).addEventListener('input',renderStock));
+['q','onlyLow','onlyNeg','sortBy'].forEach(id=>$(id).addEventListener('input',renderStock));$('sortBy').addEventListener('change',renderStock);
 const alertMsg=err=>{say(err.message);$('banners').insertAdjacentHTML('afterbegin',`<div class="banner err">${T(err.message)}</div>`)};
 
 const stLabel={open:['offen','a'],paid:['bezahlt','ok'],paidoff:['erledigt','ok'],draft:['Entwurf – nicht gezählt',''],voided:['storniert – nicht gezählt',''],overdue:['überfällig','a'],transferred:['übertragen','ok'],sepadebit:['Lastschrift','ok']};
@@ -310,7 +313,7 @@ $('names').addEventListener('click',async e=>{const t=e.target;try{
  }catch(err){alertMsg(err)}});
 
 function renderFresh(){const c=S.lastCodeScan;$('scanCodes').disabled=S.sync.running||!S.config.lexware;$('resetMaps').disabled=S.sync.running;
- $('scanInfo').innerHTML=S.sync.running?`<span class="spin"></span>${T(S.sync.step)}`:c?`Letzte ASIN-Suche ${fmtDT(c.at)}: ${c.reread} Rechnungen gelesen${c.errors?`, ${c.errors} mit Fehler`:''}, ${c.found} ASINs gefunden, ${c.created} neue Artikel, ${c.added} an gebuchte Artikel gehängt, ${c.known} schon bekannt.`:''}
+ $('scanInfo').innerHTML=S.sync.running?`<span class="spin"></span>${T(S.sync.step)}`:c?`Letzte ASIN-Suche ${fmtDT(c.at)}: ${c.reread} Rechnungen gelesen${c.errors?`, ${c.errors} mit Fehler`:''}, ${c.found} ASINs gefunden, ${c.created} neue Artikel, ${c.added} an gebuchte Artikel gehängt, ${c.known} schon bekannt${c.prices!=null?`, ${c.prices} Preise nachgetragen`:''}.`:''}
 $('fresh').addEventListener('click',async e=>{const t=e.target;try{
  if(t.id==='resetMaps'){if(!confirm('Wirklich alle Zuordnungen löschen und alle gebuchten Wareneingänge stornieren? Zählungen bleiben, eine Sicherung wird angelegt.'))return;t.disabled=true;const r=await api('/api/maps/reset',{});alert(`Gelöscht: ${r.saleMaps} Bezeichnungs-Zuordnungen, ${r.maps} Lieferanten-Zuordnungen, ${r.articles} Artikel. Storniert: ${r.receipts} Wareneingänge.`);await refresh()}
  if(t.id==='scanCodes'){t.disabled=true;await api('/api/codes/scan',{});await refresh()}

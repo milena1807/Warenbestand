@@ -1,6 +1,6 @@
 // Abruf aus Lexware: Artikel, Ausgangsrechnungen/Gutschriften (Abgang) und
 // Eingangsbelege (PDF -> KI-Auslesung -> Eingangskorb oder automatisch buchen).
-import { prepareReview, allKnown, book, stock, today, refreshArticles, openNames, saleLines, nz, codesFromPurchases, purchaseDuplicates, markDuplicates } from './bestand.js';
+import { prepareReview, allKnown, book, stock, today, refreshArticles, openNames, saleLines, nz, codesFromPurchases, purchaseDuplicates, markDuplicates, backfillCosts } from './bestand.js';
 import { discord } from './discord.js';
 
 const day = (s) => String(s || '').slice(0, 10);
@@ -193,10 +193,10 @@ export async function readIncome({ s, lex, ki, data }) {
 // Wareneingangsrechnungen, die vor der ASIN-Erkennung ausgelesen wurden, nochmal lesen und ASINs übernehmen
 export async function scanPurchaseCodes({ store, lex, ki, progress = () => {} }) {
   const data = store.data;
-  const todo = Object.values(data.purchases).filter((p) => p.status !== 'keineWare' && p.status !== 'verworfen' && (!p.extract || p.extract.lines.some((l) => !('asin' in l))));
+  const todo = Object.values(data.purchases).filter((p) => p.status !== 'keineWare' && p.status !== 'verworfen' && (!p.extract || p.extract.lines.some((l) => !('asin' in l) || !('lineNet' in l))));
   let i = 0, errors = 0;
   for (const p of todo) {
-    progress(`Wareneingangsrechnung ${++i} von ${todo.length} wird nach ASINs durchsucht …`);
+    progress(`Wareneingangsrechnung ${++i} von ${todo.length} wird nach ASINs und Preisen durchsucht …`);
     const copy = { ...p };
     try {
       await readPurchase({ p: copy, lex, ki, data });
@@ -210,7 +210,7 @@ export async function scanPurchaseCodes({ store, lex, ki, progress = () => {} })
     }
     store.save();
   }
-  const res = { reread: todo.length - errors, errors, ...codesFromPurchases(data) };
+  const res = { reread: todo.length - errors, errors, ...codesFromPurchases(data), prices: backfillCosts(data) };
   data.lastCodeScan = { at: new Date().toISOString(), ...res };
   store.save();
   store.log(`ASIN-Suche fertig: ${JSON.stringify(res)}`);

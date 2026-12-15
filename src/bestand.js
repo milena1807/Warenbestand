@@ -103,7 +103,8 @@ export function book(data, input, { auto = false } = {}) {
     if (!isIgnore && !articleIds.has(l.articleId)) throw new Error(`Unbekannter Artikel bei „${l.name}“.`);
     const factor = Number(l.factor) > 0 ? Number(l.factor) : 1;
     const qty = (Number(l.quantity) || 0) * factor * (kind === 'return' ? -1 : 1);
-    if (!isIgnore && qty && kind !== 'price') lines.push({ articleId: l.articleId, qty, text: `${l.quantity} × ${l.name}` });
+    const cost = Number(l.lineNet) > 0 ? Math.round(Number(l.lineNet) * 100 * (kind === 'return' ? -1 : 1)) / 100 : null;
+    if (!isIgnore && qty && kind !== 'price') lines.push({ articleId: l.articleId, qty, text: `${l.quantity} × ${l.name}`, ...(cost !== null && { cost }) });
     if (l.state !== 'auto' && l.state !== 'cost' && l.remember && l.name) {
       const old = findMap(data.maps, input.supplier, l);
       data.maps = data.maps.filter((m) => m !== old);
@@ -180,6 +181,17 @@ export function moves(data, startDatum) {
 
 export function stock(data, startDatum) {
   const all = moves(data, startDatum);
+  const costs = new Map();
+  for (const r of data.receipts) {
+    if (r.kind !== 'invoice') continue;
+    for (const l of r.lines) {
+      if (!(l.cost > 0) || !(l.qty > 0)) continue;
+      const c = costs.get(l.articleId) || { cost: 0, qty: 0 };
+      c.cost += l.cost;
+      c.qty += l.qty;
+      costs.set(l.articleId, c);
+    }
+  }
   const by = new Map();
   for (const mv of all) {
     if (!by.has(mv.articleId)) by.set(mv.articleId, []);
@@ -189,7 +201,11 @@ export function stock(data, startDatum) {
     const mv = by.get(a.id) || [];
     const qty = round(mv.reduce((s, x) => s + x.qty, 0));
     const min = Number(data.settings.mins[a.id]) || 0;
-    return { ...a, qty, min, mv, low: min > 0 && qty <= min };
+    // Einkaufspreis: Durchschnitt (netto) aller gebuchten Wareneingänge mit Preis
+    const c = costs.get(a.id);
+    const avgCost = c && c.qty > 0 ? Math.round((c.cost / c.qty) * 10000) / 10000 : null;
+    const value = avgCost !== null ? Math.round(Math.max(qty, 0) * avgCost * 100) / 100 : null;
+    return { ...a, qty, min, mv, low: min > 0 && qty <= min, avgCost, value };
   });
 }
 
@@ -615,4 +631,22 @@ export function markDuplicates(data) {
     }
   }
   return res;
+}
+
+// Preise für schon gebuchte Wareneingänge nachtragen (aus der neu ausgelesenen Rechnung)
+export function backfillCosts(data) {
+  let n = 0;
+  for (const r of data.receipts) {
+    const p = r.sourceId && data.purchases[r.sourceId];
+    if (!p?.extract) continue;
+    for (const l of r.lines) {
+      if (l.cost !== undefined) continue;
+      const src = p.extract.lines.find((x) => l.text === `${x.quantity} × ${x.name}`) || p.extract.lines.find((x) => l.text && l.text.endsWith(`× ${x.name}`));
+      if (src && src.lineNet > 0) {
+        l.cost = Math.round(src.lineNet * 100 * (r.kind === 'return' ? -1 : 1)) / 100;
+        n++;
+      }
+    }
+  }
+  return n;
 }

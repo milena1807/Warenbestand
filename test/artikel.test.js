@@ -211,3 +211,22 @@ test('Beliebig viele Nummern je Artikel, zu kurze werden gemeldet', async () => 
   assert.deepEqual(d.ownArticles.find((x) => x.id === a.id).codes, ['B0F29LXJFK', 'FA050EU', 'FA050EUGR', '4006381333931', 'X12']);
   assert.throws(() => updateArticle(d, { id: a.id, codes: 'B0F29LXJFK, 12' }), /Zu kurz.*12/);
 });
+
+test('Warenwert: Bestand × Ø Einkaufspreis netto, Preise nachtragen', async () => {
+  const { book, createArticle, backfillCosts } = await import('../src/bestand.js');
+  const d = data();
+  const a = createArticle(d, { title: 'Kanne', unitName: 'Stück' });
+  book(d, { supplier: 'S', kind: 'invoice', lines: [{ name: 'Kanne', quantity: 2, factor: 5, lineNet: 100, articleId: a.id, state: 'suggest' }] });
+  book(d, { supplier: 'S', kind: 'invoice', lines: [{ name: 'Kanne', quantity: 10, factor: 1, lineNet: 120, articleId: a.id, state: 'suggest' }] });
+  let st = stock(d, '2026-01-01').find((x) => x.id === a.id);
+  assert.equal(st.qty, 20);
+  assert.equal(st.avgCost, 11); // 220 € / 20 Stück
+  assert.equal(st.value, 220);
+  // alte Buchung ohne Preis, Preis kommt aus neu ausgelesener Rechnung
+  d.purchases.p9 = { id: 'p9', status: 'gebucht', extract: { lines: [{ name: 'Kanne', quantity: 4, lineNet: 60 }] } };
+  d.receipts.push({ id: 'r9', sourceId: 'p9', kind: 'invoice', lines: [{ articleId: a.id, qty: 4, text: '4 × Kanne' }] });
+  assert.equal(backfillCosts(d), 1);
+  st = stock(d, '2026-01-01').find((x) => x.id === a.id);
+  assert.equal(st.avgCost, 11.6667); // 280 / 24
+  assert.equal(st.value, 280);
+});
